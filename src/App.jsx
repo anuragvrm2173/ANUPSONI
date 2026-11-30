@@ -12,6 +12,7 @@ import {
   AlertCircle,
   LogOut,
   HardDriveDownload,
+  RefreshCw,
 } from 'lucide-react';
 import { DEFAULT_LEDGER_DATA, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
 import {
@@ -86,10 +87,44 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   const skipNextPersist = useRef(true);
+  const isSavingRef = useRef(false);
+  const currentLedgerJsonRef = useRef('');
 
   function showToast(message, type = 'success') {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3200);
+  }
+
+  async function pullLatestFromServer(silent = false) {
+    if (!authState.authenticated || isSavingRef.current) return;
+    try {
+      const res = await fetch('/api/ledger', { cache: 'no-store' });
+      if (res.status === 401) {
+        setAuthState({ checked: true, authenticated: false, username: '' });
+        return;
+      }
+      if (!res.ok) return;
+      const payload = await res.json();
+      const mode = payload?.mode || 'local';
+      setStorageMode(mode);
+      if (mode === 'browser') return;
+
+      const serverData = payload?.data !== undefined ? payload.data : payload;
+      const merged = { ...DEFAULT_LEDGER_DATA, ...(serverData || {}) };
+      const serialized = JSON.stringify(merged);
+      if (serialized !== currentLedgerJsonRef.current) {
+        skipNextPersist.current = true;
+        currentLedgerJsonRef.current = serialized;
+        setLedgerData(merged);
+        await writePhoneLedger(merged);
+        if (!silent) showToast('Latest data synced from cloud.');
+      } else if (!silent) {
+        showToast('Data already up to date.');
+      }
+      setSaveStatus('saved');
+    } catch {
+      if (!silent) showToast('Cloud sync failed. Check internet.', 'error');
+    }
   }
 
   // Check server authentication status on mount
@@ -128,6 +163,7 @@ export default function App() {
     if (!authState.authenticated) {
       setIsLoaded(false);
       skipNextPersist.current = true;
+      isSavingRef.current = false;
       return;
     }
 
@@ -158,6 +194,7 @@ export default function App() {
               return;
             }
             const merged = { ...DEFAULT_LEDGER_DATA, ...(serverData || {}) };
+            currentLedgerJsonRef.current = JSON.stringify(merged);
             setLedgerData(merged);
             setGoldRatePer10g(merged?.lastRates?.goldRatePer10g ?? '');
             setSilverRatePerKg(merged?.lastRates?.silverRatePerKg ?? '');
@@ -190,20 +227,49 @@ export default function App() {
     };
   }, [authState.authenticated]);
 
+  // Auto-sync from Cloud when switching back to this tab/device or every 25s
+  useEffect(() => {
+    if (!authState.authenticated || !isLoaded || storageMode === 'browser') return;
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        pullLatestFromServer(true);
+      }
+    };
+    const onFocus = () => pullLatestFromServer(true);
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pullLatestFromServer(true);
+      }
+    }, 25000);
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(interval);
+    };
+  }, [authState.authenticated, isLoaded, storageMode]);
+
   // Persist changes to Cloud/PC store + Phone IndexedDB
   useEffect(() => {
     if (!authState.authenticated || !isLoaded) return;
+    currentLedgerJsonRef.current = JSON.stringify(ledgerData);
     if (skipNextPersist.current) {
       skipNextPersist.current = false;
       return;
     }
 
     let cancelled = false;
+    isSavingRef.current = true;
     setSaveStatus('saving');
     const timer = setTimeout(async () => {
       await writePhoneLedger(ledgerData);
 
       if (storageMode === 'browser') {
+        isSavingRef.current = false;
         if (!cancelled) setSaveStatus('saved');
         return;
       }
@@ -215,16 +281,19 @@ export default function App() {
           body: JSON.stringify(ledgerData),
         });
         if (res.status === 401 && !cancelled) {
+          isSavingRef.current = false;
           setAuthState({ checked: true, authenticated: false, username: '' });
           return;
         }
+        isSavingRef.current = false;
         if (!cancelled) {
           setSaveStatus(res.ok ? 'saved' : 'offline');
         }
       } catch {
+        isSavingRef.current = false;
         if (!cancelled) setSaveStatus('offline');
       }
-    }, 250);
+    }, 150);
 
     return () => {
       cancelled = true;
@@ -598,7 +667,14 @@ export default function App() {
             </div>
 
             <div className="nav-actions">
-              <span className={`save-badge ${saveStatus === 'saving' ? 'saving' : ''}`}>
+              <button
+                type="button"
+                className={`save-badge ${saveStatus === 'saving' ? 'saving' : ''}`}
+                onClick={() => pullLatestFromServer(false)}
+                title="Tap to sync latest data from cloud"
+                style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <RefreshCw size={11} />
                 {saveStatus === 'saving'
                   ? 'Saving...'
                   : saveStatus === 'offline'
@@ -608,7 +684,7 @@ export default function App() {
                   : storageMode === 'browser'
                   ? 'Phone Saved ✓'
                   : 'PC Saved ✓'}
-              </span>
+              </button>
 
               <button
                 type="button"

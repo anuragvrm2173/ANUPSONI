@@ -26,7 +26,8 @@ export function buildBillShareText(billData) {
 
   const lines = [
     title,
-    `Date & Time: ${formatDateDisplay(date)}${time ? `, ${formatTimeDisplay(time)}` : ''}`,
+    `Date: ${formatDateDisplay(date)}`,
+    time ? `Time: ${formatTimeDisplay(time)}` : null,
     `Customer: ${customer?.name || '—'}${customer?.shopName ? ` (${customer.shopName})` : ''}`,
     customer?.mobile ? `Mobile: ${customer.mobile}` : null,
     showGold && toNum(goldRatePer10g) > 0 ? `Gold Rate (24K/10g): ${formatCurrency(goldRatePer10g)}` : null,
@@ -54,33 +55,49 @@ export function buildBillShareText(billData) {
     lines.push('');
   }
 
+  const singleMetal = (showGold && !showSilver) || (!showGold && showSilver);
+  const hasSeparateRupeeDetail =
+    toNum(summary?.labour?.cashReceived) > 0 ||
+    (summary?.labour?.includePrevBalance && toNum(summary?.labour?.prevRupee) !== 0);
+
   if (showGold) {
-    const prevPart = summary.gold.includePrevBalance ? `Prev ${formatWeight(summary.gold.appliedPrevFine)}g + ` : '';
+    const prevPart = summary.gold.includePrevBalance
+      ? `Prev ${formatWeight(summary.gold.appliedPrevFine)}g | `
+      : '';
     lines.push(
-      `*Gold Summary:* ${prevPart}Bill ${formatWeight(summary.gold.fineTotal)}g − Pay ${formatWeight(
+      `*Gold Summary:* ${prevPart}Bill ${formatWeight(summary.gold.fineTotal)}g | Pay ${formatWeight(
         summary.gold.payment.totalPaymentFine
-      )}g = *Bal ${formatWeight(summary.gold.remainingFine)} g* (Labour: ${formatCurrency(summary.gold.labourTotal)})`
+      )}g`
     );
+    lines.push(`${singleMetal ? 'Baaki' : 'Gold Baaki'} = ${formatWeight(summary.gold.remainingFine)} g`);
+    lines.push(`${singleMetal ? 'Labour' : 'Gold Labour'} = ${formatCurrency(summary.gold.labourTotal)}`);
   }
 
   if (showSilver) {
-    const prevPart = summary.silver.includePrevBalance ? `Prev ${formatWeight(summary.silver.appliedPrevFine)}g + ` : '';
+    if (showGold) lines.push('');
+    const prevPart = summary.silver.includePrevBalance
+      ? `Prev ${formatWeight(summary.silver.appliedPrevFine)}g | `
+      : '';
     lines.push(
-      `*Silver Summary:* ${prevPart}Bill ${formatWeight(summary.silver.fineTotal)}g − Pay ${formatWeight(
+      `*Silver Summary:* ${prevPart}Bill ${formatWeight(summary.silver.fineTotal)}g | Pay ${formatWeight(
         summary.silver.payment.totalPaymentFine
-      )}g = *Bal ${formatWeight(summary.silver.remainingFine)} g* (Labour: ${formatCurrency(
-        summary.silver.labourTotal
-      )})`
+      )}g`
     );
+    lines.push(`${singleMetal ? 'Baaki' : 'Silver Baaki'} = ${formatWeight(summary.silver.remainingFine)} g`);
+    lines.push(`${singleMetal ? 'Labour' : 'Silver Labour'} = ${formatCurrency(summary.silver.labourTotal)}`);
   }
 
-  if (showLabour) {
-    const prevPart = summary.labour.includePrevBalance ? `Old ${formatCurrency(summary.labour.appliedPrevRupee)} + ` : '';
+  if (showLabour && (!singleMetal || hasSeparateRupeeDetail)) {
+    lines.push('');
+    const prevPart = summary.labour.includePrevBalance
+      ? `Old ${formatCurrency(summary.labour.appliedPrevRupee)} | `
+      : '';
     lines.push(
-      `*Labour / Rupee:* ${prevPart}Bill ${formatCurrency(summary.labour.totalLabour)} − Paid ${formatCurrency(
+      `*Rupee / Labour Account:* ${prevPart}Bill ${formatCurrency(summary.labour.totalLabour)} | Paid ${formatCurrency(
         summary.labour.cashReceived
-      )} = *Baaki ${formatCurrency(summary.labour.remainingRupee)}*`
+      )}`
     );
+    lines.push(`Rupee Baaki = ${formatCurrency(summary.labour.remainingRupee)}`);
   }
 
   return lines.join('\n');
