@@ -1,0 +1,360 @@
+import React, { useState, useMemo } from 'react';
+import { Printer, Pencil, Trash2, Search, History, X } from 'lucide-react';
+import {
+  formatWeight,
+  formatCurrency,
+  formatDateDisplay,
+  getShortItemsLabel,
+  toNum,
+} from '../utils/ledgerMath.js';
+
+export default function HistoryView({
+  customers,
+  transactions,
+  customerBalances,
+  txLedgers,
+  onEditTransaction,
+  onDeleteTransaction,
+  onPrintTransaction,
+  onEditCustomer,
+}) {
+  const [selectedCustomerId, setSelectedCustomerId] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [revisionsTx, setRevisionsTx] = useState(null);
+
+  const customerMap = useMemo(() => {
+    const m = {};
+    for (const c of customers) m[c.id] = c;
+    return m;
+  }, [customers]);
+
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...transactions]
+      .sort((a, b) => {
+        const d = (b.date || '').localeCompare(a.date || '');
+        if (d !== 0) return d;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      })
+      .filter((tx) => {
+        if (selectedCustomerId !== 'ALL' && tx.customerId !== selectedCustomerId) return false;
+        if (!q) return true;
+        const cust = customerMap[tx.customerId];
+        const hay = [
+          cust?.name,
+          cust?.shopName,
+          cust?.mobile,
+          tx.date,
+          ...(tx.items || []).map((i) => `${i.itemName} ${i.stamp}`),
+          ...(tx.goldPayment?.forms || []).map((f) => f.formNo),
+          ...(tx.silverPayment?.forms || []).map((f) => f.formNo),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+  }, [transactions, selectedCustomerId, searchQuery, customerMap]);
+
+  const activeCustomer = selectedCustomerId !== 'ALL' ? customerMap[selectedCustomerId] : null;
+  const activeBalance = activeCustomer ? customerBalances[activeCustomer.id] : null;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Customer Accounts &amp; Date-Wise Ledger History</h2>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <select
+              className="select input-sm"
+              style={{ width: 220 }}
+              value={selectedCustomerId}
+              onChange={(e) => setSelectedCustomerId(e.target.value)}
+            >
+              <option value="ALL">All Customers ({customers.length})</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} {c.shopName ? `(${c.shopName})` : ''}
+                </option>
+              ))}
+            </select>
+            <div style={{ position: 'relative' }}>
+              <Search
+                size={14}
+                style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+              />
+              <input
+                className="input input-sm"
+                style={{ paddingLeft: 28, width: 230 }}
+                placeholder="Search customer, item, form no..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {activeCustomer && activeBalance && (
+          <div className="balance-kpi-grid" style={{ marginBottom: 14 }}>
+            <div className="kpi-box rupee">
+              <div className="kpi-label">Rupee Balance (Manual)</div>
+              <div className="kpi-value mono" style={{ color: 'var(--rupee)' }}>
+                {formatCurrency(activeBalance.rupeeBalance)}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginTop: 6, padding: '3px 8px' }}
+                onClick={() => onEditCustomer(activeCustomer)}
+              >
+                Update Rupee / Account
+              </button>
+            </div>
+            <div className="kpi-box gold">
+              <div className="kpi-label">Current Gold Fine Due</div>
+              <div className="kpi-value mono" style={{ color: 'var(--gold)' }}>
+                {formatWeight(activeBalance.goldFineDue)} g
+              </div>
+              <div className="kpi-sub">Opening: {formatWeight(activeCustomer.openingGoldFine)} g</div>
+            </div>
+            <div className="kpi-box silver">
+              <div className="kpi-label">Current Silver Fine Due</div>
+              <div className="kpi-value mono" style={{ color: 'var(--silver)' }}>
+                {formatWeight(activeBalance.silverFineDue)} g
+              </div>
+              <div className="kpi-sub">Opening: {formatWeight(activeCustomer.openingSilverFine)} g</div>
+            </div>
+          </div>
+        )}
+
+        {filteredTransactions.length === 0 ? (
+          <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
+            Koi matching transaction record nahi mila.
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="ledger-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Customer</th>
+                  <th>Items</th>
+                  <th className="num">Gold Bill / Pay / Bal</th>
+                  <th className="num">Silver Bill / Pay / Bal</th>
+                  <th className="num">Labour / ₹ Pay / Bal</th>
+                  <th>Form No(s)</th>
+                  <th style={{ width: 145 }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTransactions.map((tx) => {
+                  const cust = customerMap[tx.customerId];
+                  const sum = txLedgers[tx.id];
+                  const goldFormNos = (tx.goldPayment?.forms || [])
+                    .map((f) => f.formNo?.trim())
+                    .filter(Boolean);
+                  const silverFormNos = (tx.silverPayment?.forms || [])
+                    .map((f) => f.formNo?.trim())
+                    .filter(Boolean);
+                  const formTags = [...goldFormNos.map((n) => `Au:${n}`), ...silverFormNos.map((n) => `Ag:${n}`)];
+
+                  return (
+                    <tr key={tx.id}>
+                      <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                        {formatDateDisplay(tx.date)}
+                        {tx.editHistory?.length ? (
+                          <div>
+                            <button
+                              type="button"
+                              className="chip"
+                              style={{ marginTop: 4, fontSize: '0.68rem' }}
+                              onClick={() => setRevisionsTx(tx)}
+                            >
+                              <History size={10} /> Edited ({tx.editHistory.length})
+                            </button>
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <strong>{cust?.name || 'Unknown'}</strong>
+                        {cust?.shopName ? (
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{cust.shopName}</div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <div>{getShortItemsLabel(tx)}</div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                          {(tx.items || []).length} row(s)
+                          {toNum(tx.goldRatePer10g) > 0 ? ` • Au ₹${toNum(tx.goldRatePer10g).toLocaleString('en-IN')}` : ''}
+                          {toNum(tx.silverRatePerKg) > 0 ? ` • Ag ₹${toNum(tx.silverRatePerKg).toLocaleString('en-IN')}` : ''}
+                        </div>
+                      </td>
+                      <td className="num mono" style={{ fontSize: '0.8rem' }}>
+                        {sum && sum.gold.hasActivity ? (
+                          <>
+                            <div>Bill: {formatWeight(sum.gold.fineTotal)}g</div>
+                            <div style={{ color: 'var(--success)' }}>Pay: {formatWeight(sum.gold.payment.totalPaymentFine)}g</div>
+                            <div style={{ fontWeight: 700, color: 'var(--gold)' }}>
+                              Bal: {formatWeight(sum.gold.remainingFine)}g
+                            </div>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="num mono" style={{ fontSize: '0.8rem' }}>
+                        {sum && sum.silver.hasActivity ? (
+                          <>
+                            <div>Bill: {formatWeight(sum.silver.fineTotal)}g</div>
+                            <div style={{ color: 'var(--success)' }}>Pay: {formatWeight(sum.silver.payment.totalPaymentFine)}g</div>
+                            <div style={{ fontWeight: 700, color: 'var(--silver)' }}>
+                              Bal: {formatWeight(sum.silver.remainingFine)}g
+                            </div>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="num mono" style={{ fontSize: '0.8rem' }}>
+                        {sum && (sum.labour.hasActivity || sum.labour.remainingRupee !== 0) ? (
+                          <>
+                            <div>Lab: {formatCurrency(sum.labour.totalLabour)}</div>
+                            <div style={{ color: 'var(--success)' }}>Pay: {formatCurrency(sum.labour.cashReceived)}</div>
+                            <div style={{ fontWeight: 700, color: 'var(--rupee)' }}>
+                              Bal: {formatCurrency(sum.labour.remainingRupee)}
+                            </div>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="mono" style={{ fontSize: '0.78rem' }}>
+                        {formTags.length ? formTags.join(', ') : '—'}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onPrintTransaction(tx)}
+                            title="Print / PDF / Share"
+                          >
+                            <Printer size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onEditTransaction(tx)}
+                            title="Edit entry"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger-ghost"
+                            onClick={() => onDeleteTransaction(tx)}
+                            title="Delete entry"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Customer Directory Summary */}
+      <div className="card">
+        <div className="card-header">
+          <h3 className="card-title">All Customers Balance Overview</h3>
+        </div>
+        {customers.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Abhi koi customer add nahi hai.</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="ledger-table">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Shop / Mobile</th>
+                  <th className="num">Default Wastage (Au / Ag)</th>
+                  <th className="num">Gold Fine Due</th>
+                  <th className="num">Silver Fine Due</th>
+                  <th className="num">Rupee Balance</th>
+                  <th style={{ width: 90 }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {customers.map((c) => {
+                  const bal = customerBalances[c.id];
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <strong>{c.name}</strong>
+                      </td>
+                      <td>
+                        {c.shopName || '—'} {c.mobile ? `• ${c.mobile}` : ''}
+                      </td>
+                      <td className="num mono">
+                        {c.defaultGoldWastage ?? 0}% / {c.defaultSilverWastage ?? 0}%
+                      </td>
+                      <td className="num mono" style={{ fontWeight: 700, color: 'var(--gold)' }}>
+                        {formatWeight(bal?.goldFineDue ?? c.openingGoldFine ?? 0)} g
+                      </td>
+                      <td className="num mono" style={{ fontWeight: 700, color: 'var(--silver)' }}>
+                        {formatWeight(bal?.silverFineDue ?? c.openingSilverFine ?? 0)} g
+                      </td>
+                      <td className="num mono" style={{ fontWeight: 700, color: 'var(--rupee)' }}>
+                        {formatCurrency(bal?.rupeeBalance ?? c.rupeeBalance ?? 0)}
+                      </td>
+                      <td>
+                        <button type="button" className="btn btn-sm" onClick={() => onEditCustomer(c)}>
+                          <Pencil size={13} /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Edit Revision History Modal */}
+      {revisionsTx && (
+        <div className="modal-backdrop" onClick={() => setRevisionsTx(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Entry Edit History ({formatDateDisplay(revisionsTx.date)})</h2>
+              <button type="button" className="btn btn-sm" onClick={() => setRevisionsTx(null)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              {(revisionsTx.editHistory || []).map((rev, idx) => (
+                <div key={idx} className="sub-panel">
+                  <div className="sub-panel-title">
+                    <span>Revision #{idx + 1}</span>
+                    <span>Saved before edit: {new Date(rev.editedAt).toLocaleString()}</span>
+                  </div>
+                  <div style={{ fontSize: '0.82rem' }}>
+                    Date: <span className="mono">{formatDateDisplay(rev.snapshot.date)}</span> • Items:{' '}
+                    {(rev.snapshot.items || []).length} • Gold Cash:{' '}
+                    {formatCurrency(rev.snapshot.goldPayment?.cashReceived || 0)} • Silver Cash:{' '}
+                    {formatCurrency(rev.snapshot.silverPayment?.cashReceived || 0)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

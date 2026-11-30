@@ -1,0 +1,155 @@
+import React, { useState } from 'react';
+import { X, Printer, Share2, Copy, Check } from 'lucide-react';
+import PrintableBill from './PrintableBill.jsx';
+import {
+  calculateItemRow,
+  formatWeight,
+  formatCurrency,
+  formatDateDisplay,
+  toNum,
+} from '../utils/ledgerMath.js';
+
+export function buildBillShareText(billData) {
+  if (!billData) return '';
+  const { date, customer, goldRatePer10g, silverRatePerKg, items = [], summary } = billData;
+
+  const showGold = Boolean(summary?.gold?.hasActivity);
+  const showSilver = Boolean(summary?.silver?.hasActivity);
+  const showLabour =
+    Boolean(summary?.labour?.hasActivity) ||
+    (summary?.labour?.includePrevBalance && toNum(summary?.labour?.prevRupee) !== 0);
+
+  let title = '*GOLD & SILVER WHOLESALE LEDGER*';
+  if (showGold && !showSilver) title = '*GOLD WHOLESALE LEDGER*';
+  else if (!showGold && showSilver) title = '*SILVER WHOLESALE LEDGER*';
+
+  const lines = [
+    title,
+    `Date: ${formatDateDisplay(date)}`,
+    `Customer: ${customer?.name || '—'}${customer?.shopName ? ` (${customer.shopName})` : ''}`,
+    customer?.mobile ? `Mobile: ${customer.mobile}` : null,
+    showGold && toNum(goldRatePer10g) > 0 ? `Gold Rate (24K/10g): ${formatCurrency(goldRatePer10g)}` : null,
+    showSilver && toNum(silverRatePerKg) > 0 ? `Silver Rate (100%/kg): ${formatCurrency(silverRatePerKg)}` : null,
+    '',
+  ].filter((l) => l !== null);
+
+  const visibleItems = items.filter((row) => {
+    if (row.metal === 'Gold') return showGold;
+    if (row.metal === 'Silver') return showSilver;
+    return true;
+  });
+
+  if (visibleItems.length > 0) {
+    lines.push('*Items:*');
+    visibleItems.forEach((row, idx) => {
+      const c = calculateItemRow(row);
+      const stampPart = row.metal === 'Gold' && row.stamp ? ` [${row.stamp}]` : '';
+      lines.push(
+        `${idx + 1}. ${row.metal} - ${row.itemName}${stampPart} | Net: ${formatWeight(c.netWt)}g | T:${formatWeight(
+          c.touchNum
+        )} W:${c.wastageNum} | Fine: ${formatWeight(c.fine)}g | Labour: ${formatCurrency(c.labourNum)}`
+      );
+    });
+    lines.push('');
+  }
+
+  if (showGold) {
+    const prevPart = summary.gold.includePrevBalance ? `Prev ${formatWeight(summary.gold.appliedPrevFine)}g + ` : '';
+    lines.push(
+      `*Gold Summary:* ${prevPart}Bill ${formatWeight(summary.gold.fineTotal)}g − Pay ${formatWeight(
+        summary.gold.payment.totalPaymentFine
+      )}g = *Bal ${formatWeight(summary.gold.remainingFine)} g* (Labour: ${formatCurrency(summary.gold.labourTotal)})`
+    );
+  }
+
+  if (showSilver) {
+    const prevPart = summary.silver.includePrevBalance ? `Prev ${formatWeight(summary.silver.appliedPrevFine)}g + ` : '';
+    lines.push(
+      `*Silver Summary:* ${prevPart}Bill ${formatWeight(summary.silver.fineTotal)}g − Pay ${formatWeight(
+        summary.silver.payment.totalPaymentFine
+      )}g = *Bal ${formatWeight(summary.silver.remainingFine)} g* (Labour: ${formatCurrency(
+        summary.silver.labourTotal
+      )})`
+    );
+  }
+
+  if (showLabour) {
+    const prevPart = summary.labour.includePrevBalance ? `Old ${formatCurrency(summary.labour.appliedPrevRupee)} + ` : '';
+    lines.push(
+      `*Labour / Rupee:* ${prevPart}Bill ${formatCurrency(summary.labour.totalLabour)} − Paid ${formatCurrency(
+        summary.labour.cashReceived
+      )} = *Baaki ${formatCurrency(summary.labour.remainingRupee)}*`
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint }) {
+  const [copied, setCopied] = useState(false);
+
+  if (!isOpen || !billData) return null;
+
+  async function handleCopyText() {
+    const text = buildBillShareText(billData);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback
+    }
+  }
+
+  async function handleShare() {
+    const text = buildBillShareText(billData);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Wholesale Ledger - ${billData.customer?.name || 'Customer'}`,
+          text,
+        });
+        return;
+      } catch {
+        // User cancelled or share unsupported; fall back to WhatsApp URL
+      }
+    }
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-box wide" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>Print / Save as PDF / Share Ledger (Landscape Format)</h2>
+          <button type="button" className="btn btn-sm" onClick={onClose}>
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="modal-body" style={{ background: '#e7e5e4' }}>
+          <PrintableBill billData={billData} />
+        </div>
+
+        <div className="modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            Tip: Print dialog mein <strong>Save as PDF</strong> aur <strong>Landscape</strong> choose karein.
+          </span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn" onClick={handleCopyText}>
+              {copied ? <Check size={15} /> : <Copy size={15} />}
+              {copied ? 'Copied!' : 'Copy Text'}
+            </button>
+            <button type="button" className="btn" onClick={handleShare}>
+              <Share2 size={15} /> Share / WhatsApp
+            </button>
+            <button type="button" className="btn btn-primary" onClick={onPrint}>
+              <Printer size={15} /> Print / Save PDF
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

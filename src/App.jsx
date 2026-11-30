@@ -1,0 +1,856 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  UserPlus,
+  Settings,
+  Save,
+  Printer,
+  RotateCcw,
+  FileText,
+  History,
+  Coins,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
+import { DEFAULT_LEDGER_DATA, getTodayIsoDate } from './utils/defaults.js';
+import {
+  calculateTransactionSummary,
+  computeCustomerLedgers,
+  getCustomerOpeningRupee,
+  toNum,
+} from './utils/ledgerMath.js';
+import CustomerModal from './components/CustomerModal.jsx';
+import MasterSettingsModal from './components/MasterSettingsModal.jsx';
+import CustomerOldBalancePanel from './components/CustomerOldBalancePanel.jsx';
+import ItemEntryTable from './components/ItemEntryTable.jsx';
+import PaymentSummarySection from './components/PaymentSummarySection.jsx';
+import PrintLedgerModal from './components/PrintLedgerModal.jsx';
+import PrintableBill from './components/PrintableBill.jsx';
+import HistoryView from './components/HistoryView.jsx';
+
+const LOCAL_CACHE_KEY = 'gold_silver_fine_ledger_cache_v1';
+
+function createEmptyGoldPayment() {
+  return {
+    forms: [{ id: `gf-${Date.now()}`, formNo: '', fineGold: '' }],
+    cashReceived: '',
+  };
+}
+
+function createEmptySilverPayment() {
+  return {
+    forms: [{ id: `sf-${Date.now()}`, formNo: '', silverWeight: '', touch: '' }],
+    cashReceived: '',
+  };
+}
+
+export default function App() {
+  const [ledgerData, setLedgerData] = useState(DEFAULT_LEDGER_DATA);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'offline'
+
+  // Navigation & Modals
+  const [activeView, setActiveView] = useState('entry'); // 'entry' | 'history'
+  const [customerModalOpen, setCustomerModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [printBillData, setPrintBillData] = useState(null);
+  const [printModalOpen, setPrintModalOpen] = useState(false);
+
+  // Current Transaction Form State
+  const [editingTxId, setEditingTxId] = useState(null);
+  const [txDate, setTxDate] = useState(getTodayIsoDate());
+  const [goldRatePer10g, setGoldRatePer10g] = useState('');
+  const [silverRatePerKg, setSilverRatePerKg] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [items, setItems] = useState([]);
+  const [goldPayment, setGoldPayment] = useState(createEmptyGoldPayment);
+  const [silverPayment, setSilverPayment] = useState(createEmptySilverPayment);
+  const [labourPayment, setLabourPayment] = useState({ cashReceived: '' });
+  const [includePrevGold, setIncludePrevGold] = useState(true);
+  const [includePrevSilver, setIncludePrevSilver] = useState(true);
+  const [includePrevRupee, setIncludePrevRupee] = useState(true);
+  const [toast, setToast] = useState(null);
+
+  const skipNextPersist = useRef(true);
+
+  function showToast(message, type = 'success') {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3200);
+  }
+
+  // Load initial data from local Node server (fallback to localStorage)
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const res = await fetch('/api/ledger', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) {
+            setLedgerData({ ...DEFAULT_LEDGER_DATA, ...data });
+            setGoldRatePer10g(data?.lastRates?.goldRatePer10g ?? '');
+            setSilverRatePerKg(data?.lastRates?.silverRatePerKg ?? '');
+            setIsLoaded(true);
+            return;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+
+      try {
+        const cached = localStorage.getItem(LOCAL_CACHE_KEY);
+        if (cached && !cancelled) {
+          const data = JSON.parse(cached);
+          setLedgerData({ ...DEFAULT_LEDGER_DATA, ...data });
+          setGoldRatePer10g(data?.lastRates?.goldRatePer10g ?? '');
+          setSilverRatePerKg(data?.lastRates?.silverRatePerKg ?? '');
+          setSaveStatus('offline');
+        }
+      } catch {
+        // Use defaults
+      }
+      if (!cancelled) setIsLoaded(true);
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist changes to Node file store + localStorage cache
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (skipNextPersist.current) {
+      skipNextPersist.current = false;
+      return;
+    }
+
+    try {
+      localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(ledgerData));
+    } catch {
+      // Ignore quota errors
+    }
+
+    let cancelled = false;
+    setSaveStatus('saving');
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/ledger', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(ledgerData),
+        });
+        if (!cancelled) {
+          setSaveStatus(res.ok ? 'saved' : 'offline');
+        }
+      } catch {
+        if (!cancelled) setSaveStatus('offline');
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [ledgerData, isLoaded]);
+
+  // Compute running balances for all customers
+  const { customerBalances, txLedgers } = useMemo(
+    () => computeCustomerLedgers(ledgerData.customers, ledgerData.transactions),
+    [ledgerData.customers, ledgerData.transactions]
+  );
+
+  const selectedCustomer = useMemo(
+    () => ledgerData.customers.find((c) => c.id === selectedCustomerId) || null,
+    [ledgerData.customers, selectedCustomerId]
+  );
+
+  const filteredCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return ledgerData.customers;
+    return ledgerData.customers.filter((c) =>
+      `${c.name} ${c.shopName} ${c.mobile}`.toLowerCase().includes(q)
+    );
+  }, [ledgerData.customers, customerSearch]);
+
+  // Previous balances for current bill (if editing an existing tx, use the balance BEFORE that tx!)
+  const { prevGoldFine, prevSilverFine, prevRupeeDue } = useMemo(() => {
+    if (!selectedCustomer) return { prevGoldFine: 0, prevSilverFine: 0, prevRupeeDue: 0 };
+    if (editingTxId && txLedgers[editingTxId]) {
+      return {
+        prevGoldFine: txLedgers[editingTxId].gold.prevFine,
+        prevSilverFine: txLedgers[editingTxId].silver.prevFine,
+        prevRupeeDue: txLedgers[editingTxId].labour.prevRupee,
+      };
+    }
+    const bal = customerBalances[selectedCustomer.id];
+    return {
+      prevGoldFine: bal?.goldFineDue ?? selectedCustomer.openingGoldFine ?? 0,
+      prevSilverFine: bal?.silverFineDue ?? selectedCustomer.openingSilverFine ?? 0,
+      prevRupeeDue: bal?.rupeeBalance ?? getCustomerOpeningRupee(selectedCustomer),
+    };
+  }, [selectedCustomer, editingTxId, txLedgers, customerBalances]);
+
+  const currentSummary = useMemo(
+    () =>
+      calculateTransactionSummary({
+        items,
+        goldRatePer10g,
+        silverRatePerKg,
+        goldPayment,
+        silverPayment,
+        labourPayment,
+        prevGoldFine,
+        prevSilverFine,
+        prevRupeeDue,
+        includePrevGold,
+        includePrevSilver,
+        includePrevRupee,
+      }),
+    [
+      items,
+      goldRatePer10g,
+      silverRatePerKg,
+      goldPayment,
+      silverPayment,
+      labourPayment,
+      prevGoldFine,
+      prevSilverFine,
+      prevRupeeDue,
+      includePrevGold,
+      includePrevSilver,
+      includePrevRupee,
+    ]
+  );
+
+  // Handlers for updating master data
+  function updateLedgerField(patch) {
+    setLedgerData((prev) => ({ ...prev, ...patch }));
+  }
+
+  function handleSaveCustomer(cust) {
+    const exists = ledgerData.customers.some((c) => c.id === cust.id);
+    const updatedCustomers = exists
+      ? ledgerData.customers.map((c) => (c.id === cust.id ? cust : c))
+      : [...ledgerData.customers, cust];
+
+    updateLedgerField({ customers: updatedCustomers });
+    setSelectedCustomerId(cust.id);
+    setCustomerModalOpen(false);
+    setEditingCustomer(null);
+    showToast(exists ? 'Customer account updated.' : `Customer "${cust.name}" added.`);
+  }
+
+  function handleSelectCustomer(id) {
+    setSelectedCustomerId(id);
+    const cust = ledgerData.customers.find((c) => c.id === id);
+    if (!cust || items.length === 0) return;
+
+    // Auto-fill wastage only on blank/unmodified new rows if desired; keep existing rows intact if editing
+    if (!editingTxId) {
+      setItems((prev) =>
+        prev.map((row) => ({
+          ...row,
+          wastage:
+            row.metal === 'Gold'
+              ? String(cust.defaultGoldWastage ?? 10)
+              : String(cust.defaultSilverWastage ?? 10),
+        }))
+      );
+    }
+  }
+
+  function resetBillForm(keepCustomer = true) {
+    setEditingTxId(null);
+    setTxDate(getTodayIsoDate());
+    if (!keepCustomer) setSelectedCustomerId('');
+    setItems([]);
+    setGoldPayment(createEmptyGoldPayment());
+    setSilverPayment(createEmptySilverPayment());
+    setLabourPayment({ cashReceived: '' });
+    setIncludePrevGold(true);
+    setIncludePrevSilver(true);
+    setIncludePrevRupee(true);
+  }
+
+  function validateCurrentBill() {
+    if (!selectedCustomerId) {
+      showToast('Pehle Customer select ya add karein.', 'error');
+      return false;
+    }
+
+    const hasGoldCash = toNum(goldPayment.cashReceived) > 0;
+    const hasSilverCash = toNum(silverPayment.cashReceived) > 0;
+    if (hasGoldCash && toNum(goldRatePer10g) <= 0) {
+      showToast("Gold cash payment ke liye Today's Gold Rate (₹/10g) feed karein.", 'error');
+      return false;
+    }
+    if (hasSilverCash && toNum(silverRatePerKg) <= 0) {
+      showToast("Silver cash payment ke liye Today's Silver Rate (₹/kg) feed karein.", 'error');
+      return false;
+    }
+
+    const hasAnyItem = items.length > 0;
+    const hasAnyPayment =
+      currentSummary.gold.payment.totalPaymentFine > 0 ||
+      currentSummary.silver.payment.totalPaymentFine > 0 ||
+      currentSummary.labour.cashReceived > 0;
+
+    if (!hasAnyItem && !hasAnyPayment) {
+      showToast('Kam se kam ek item row ya payment enter karein.', 'error');
+      return false;
+    }
+    return true;
+  }
+
+  function buildCurrentBillSnapshot() {
+    return {
+      date: txDate,
+      customer: selectedCustomer,
+      goldRatePer10g: toNum(goldRatePer10g),
+      silverRatePerKg: toNum(silverRatePerKg),
+      items,
+      summary: currentSummary,
+    };
+  }
+
+  function handleSaveTransaction(andPrint = false) {
+    if (!validateCurrentBill()) return;
+
+    const nowIso = new Date().toISOString();
+    const cleanedItems = items.map((r) => ({ ...r }));
+
+    let updatedTransactions;
+    let savedTx;
+
+    if (editingTxId) {
+      updatedTransactions = ledgerData.transactions.map((tx) => {
+        if (tx.id !== editingTxId) return tx;
+        const snapshot = {
+          date: tx.date,
+          goldRatePer10g: tx.goldRatePer10g,
+          silverRatePerKg: tx.silverRatePerKg,
+          items: tx.items,
+          goldPayment: tx.goldPayment,
+          silverPayment: tx.silverPayment,
+          labourPayment: tx.labourPayment,
+          includePrevGold: tx.includePrevGold,
+          includePrevSilver: tx.includePrevSilver,
+          includePrevRupee: tx.includePrevRupee,
+        };
+        savedTx = {
+          ...tx,
+          customerId: selectedCustomerId,
+          date: txDate,
+          goldRatePer10g: toNum(goldRatePer10g),
+          silverRatePerKg: toNum(silverRatePerKg),
+          items: cleanedItems,
+          goldPayment,
+          silverPayment,
+          labourPayment,
+          includePrevGold,
+          includePrevSilver,
+          includePrevRupee,
+          updatedAt: nowIso,
+          editHistory: [...(tx.editHistory || []), { editedAt: nowIso, snapshot }],
+        };
+        return savedTx;
+      });
+    } else {
+      savedTx = {
+        id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        customerId: selectedCustomerId,
+        date: txDate,
+        goldRatePer10g: toNum(goldRatePer10g),
+        silverRatePerKg: toNum(silverRatePerKg),
+        items: cleanedItems,
+        goldPayment,
+        silverPayment,
+        labourPayment,
+        includePrevGold,
+        includePrevSilver,
+        includePrevRupee,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        editHistory: [],
+      };
+      updatedTransactions = [...ledgerData.transactions, savedTx];
+    }
+
+    updateLedgerField({
+      transactions: updatedTransactions,
+      lastRates: {
+        goldRatePer10g: goldRatePer10g === '' ? '' : toNum(goldRatePer10g),
+        silverRatePerKg: silverRatePerKg === '' ? '' : toNum(silverRatePerKg),
+      },
+    });
+
+    if (andPrint) {
+      setPrintBillData(buildCurrentBillSnapshot());
+      setPrintModalOpen(true);
+    }
+
+    showToast(editingTxId ? 'Entry updated & history saved.' : 'Bill / Payment saved to ledger.');
+    resetBillForm(true);
+  }
+
+  function handleLoadTransactionForEdit(tx) {
+    setEditingTxId(tx.id);
+    setTxDate(tx.date || getTodayIsoDate());
+    setSelectedCustomerId(tx.customerId || '');
+    setGoldRatePer10g(tx.goldRatePer10g ? String(tx.goldRatePer10g) : '');
+    setSilverRatePerKg(tx.silverRatePerKg ? String(tx.silverRatePerKg) : '');
+    setItems((tx.items || []).map((r) => ({ ...r })));
+    setGoldPayment(
+      tx.goldPayment?.forms?.length
+        ? { ...tx.goldPayment, forms: tx.goldPayment.forms.map((f) => ({ ...f })) }
+        : createEmptyGoldPayment()
+    );
+    setSilverPayment(
+      tx.silverPayment?.forms?.length
+        ? { ...tx.silverPayment, forms: tx.silverPayment.forms.map((f) => ({ ...f })) }
+        : createEmptySilverPayment()
+    );
+    setLabourPayment({ cashReceived: tx.labourPayment?.cashReceived ?? '' });
+    setIncludePrevGold(tx.includePrevGold !== false);
+    setIncludePrevSilver(tx.includePrevSilver !== false);
+    setIncludePrevRupee(tx.includePrevRupee !== false);
+    setActiveView('entry');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleDeleteTransaction(tx) {
+    const cust = ledgerData.customers.find((c) => c.id === tx.customerId);
+    const ok = window.confirm(
+      `Delete entry dated ${tx.date} for ${cust?.name || 'Customer'}?`
+    );
+    if (!ok) return;
+    updateLedgerField({
+      transactions: ledgerData.transactions.filter((t) => t.id !== tx.id),
+    });
+    if (editingTxId === tx.id) resetBillForm(true);
+    showToast('Entry deleted.');
+  }
+
+  function handlePrintSavedTransaction(tx) {
+    const cust = ledgerData.customers.find((c) => c.id === tx.customerId);
+    const summary = txLedgers[tx.id];
+    if (!summary) return;
+    setPrintBillData({
+      date: tx.date,
+      customer: cust,
+      goldRatePer10g: tx.goldRatePer10g,
+      silverRatePerKg: tx.silverRatePerKg,
+      items: tx.items || [],
+      summary,
+      rupeeBalance: cust?.rupeeBalance ?? 0,
+    });
+    setPrintModalOpen(true);
+  }
+
+  function triggerPrint() {
+    window.print();
+  }
+
+  return (
+    <>
+      <div className="app-shell no-print">
+        {/* TOP NAVIGATION HEADER */}
+        <header className="top-header">
+          <div className="top-header-inner">
+            <div className="brand-block">
+              <h1>
+                <Coins size={20} /> GOLD WHOLESALE — FINE LEDGER
+              </h1>
+              <div className="brand-breadcrumb">
+                Date • Gold Rate • Silver Rate • Customer • Item Entries • Fine • Payment • Balance • PDF
+              </div>
+            </div>
+
+            <div className="nav-actions">
+              <span className={`save-badge ${saveStatus === 'saving' ? 'saving' : ''}`}>
+                {saveStatus === 'saving'
+                  ? 'Saving...'
+                  : saveStatus === 'offline'
+                  ? 'Local Cache Mode'
+                  : 'PC Saved ✓'}
+              </span>
+
+              <button
+                type="button"
+                className={`nav-tab ${activeView === 'entry' ? 'active' : ''}`}
+                onClick={() => setActiveView('entry')}
+              >
+                <FileText size={15} /> New Bill / Ledger
+              </button>
+              <button
+                type="button"
+                className={`nav-tab ${activeView === 'history' ? 'active' : ''}`}
+                onClick={() => setActiveView('history')}
+              >
+                <History size={15} /> Customer History ({ledgerData.transactions.length})
+              </button>
+              <button
+                type="button"
+                className="nav-tab"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings size={15} /> Settings / Master Setup
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* TOAST */}
+        {toast && (
+          <div
+            style={{
+              position: 'fixed',
+              bottom: 20,
+              right: 20,
+              zIndex: 80,
+              padding: '10px 16px',
+              borderRadius: 9,
+              background: toast.type === 'error' ? '#991b1b' : '#1c1917',
+              color: '#ffffff',
+              boxShadow: 'var(--shadow-md)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: '0.86rem',
+              fontWeight: 600,
+            }}
+          >
+            {toast.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} color="#86efac" />}
+            {toast.message}
+          </div>
+        )}
+
+        <main className="main-content">
+          {activeView === 'history' ? (
+            <HistoryView
+              customers={ledgerData.customers}
+              transactions={ledgerData.transactions}
+              customerBalances={customerBalances}
+              txLedgers={txLedgers}
+              onEditTransaction={handleLoadTransactionForEdit}
+              onDeleteTransaction={handleDeleteTransaction}
+              onPrintTransaction={handlePrintSavedTransaction}
+              onEditCustomer={(cust) => {
+                setEditingCustomer(cust);
+                setCustomerModalOpen(true);
+              }}
+            />
+          ) : (
+            <>
+              {editingTxId && (
+                <div
+                  className="card"
+                  style={{
+                    background: '#fffbeb',
+                    borderColor: '#f59e0b',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '10px 16px',
+                  }}
+                >
+                  <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#92400e' }}>
+                    Editing saved entry (Date: {txDate}) — Update karne par purana record revision history mein safe rahega.
+                  </div>
+                  <button type="button" className="btn btn-sm" onClick={() => resetBillForm(true)}>
+                    Cancel Edit
+                  </button>
+                </div>
+              )}
+
+              {/* 1. TOP SECTION — DATE AUR AAJ KA BHAO */}
+              <section className="card">
+                <div className="card-header">
+                  <h2 className="card-title">Today&apos;s Date &amp; Rate (Aaj ka Bhao)</h2>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    Rate har transaction mein save hota hai — baad mein badalne par purani entries nahi badlengi.
+                  </span>
+                </div>
+
+                <div className="rate-bar">
+                  <div className="rate-box">
+                    <div className="rate-label">
+                      <span>Date (Automatic / Editable)</span>
+                    </div>
+                    <input
+                      type="date"
+                      className="input input-lg mono"
+                      value={txDate}
+                      onChange={(e) => setTxDate(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="rate-box gold">
+                    <div className="rate-label">
+                      <span>GOLD 24K</span>
+                      <span>Rate / 10 grams</span>
+                    </div>
+                    <div className="rate-input-row">
+                      <span className="prefix">₹</span>
+                      <input
+                        type="number"
+                        step="1"
+                        className="input input-lg input-num"
+                        placeholder="e.g. 130000"
+                        value={goldRatePer10g}
+                        onChange={(e) => setGoldRatePer10g(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rate-box silver">
+                    <div className="rate-label">
+                      <span>SILVER 100%</span>
+                      <span>Rate / 1 kilogram</span>
+                    </div>
+                    <div className="rate-input-row">
+                      <span className="prefix">₹</span>
+                      <input
+                        type="number"
+                        step="1"
+                        className="input input-lg input-num"
+                        placeholder="e.g. 200000"
+                        value={silverRatePerKg}
+                        onChange={(e) => setSilverRatePerKg(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* 2 & 3. CUSTOMER SELECTION & OLD BALANCE PANEL */}
+              <section className="customer-grid">
+                <div className="card">
+                  <div className="card-header">
+                    <h2 className="card-title">Add / Select Customer</h2>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setEditingCustomer(null);
+                        setCustomerModalOpen(true);
+                      }}
+                    >
+                      <UserPlus size={14} /> Add Customer
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="field">
+                      <label>Search Customer (Name / Shop / Mobile)</label>
+                      <input
+                        className="input"
+                        placeholder="Type name, shop, or mobile to filter..."
+                        value={customerSearch}
+                        onChange={(e) => setCustomerSearch(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label>Select Customer</label>
+                      <select
+                        className="select"
+                        value={selectedCustomerId}
+                        onChange={(e) => handleSelectCustomer(e.target.value)}
+                      >
+                        <option value="">-- Choose Customer --</option>
+                        {filteredCustomers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                            {c.shopName ? ` — ${c.shopName}` : ''}
+                            {c.mobile ? ` (${c.mobile})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedCustomer && (
+                      <div
+                        className="sub-panel"
+                        style={{
+                          marginTop: 4,
+                          display: 'grid',
+                          gridTemplateColumns: '1fr 1fr',
+                          gap: 8,
+                          fontSize: '0.82rem',
+                        }}
+                      >
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Shop:</span>{' '}
+                          <strong>{selectedCustomer.shopName || '—'}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Mobile:</span>{' '}
+                          <strong className="mono">{selectedCustomer.mobile || '—'}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Address:</span>{' '}
+                          <strong>{selectedCustomer.address || '—'}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-muted)' }}>Saved Wastage:</span>{' '}
+                          <strong className="mono">
+                            Au {selectedCustomer.defaultGoldWastage ?? 0}% | Ag {selectedCustomer.defaultSilverWastage ?? 0}%
+                          </strong>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <CustomerOldBalancePanel
+                  customer={selectedCustomer}
+                  balanceInfo={selectedCustomer ? customerBalances[selectedCustomer.id] : null}
+                  onEditCustomer={() => {
+                    if (!selectedCustomer) return;
+                    setEditingCustomer(selectedCustomer);
+                    setCustomerModalOpen(true);
+                  }}
+                  onOpenTransaction={handlePrintSavedTransaction}
+                  onOpenFullHistory={() => setActiveView('history')}
+                />
+              </section>
+
+              {/* 4, 5, 6. MIXED METAL ITEM ENTRY TABLE */}
+              <ItemEntryTable
+                items={items}
+                onChangeItems={setItems}
+                goldItems={ledgerData.goldItems}
+                goldStamps={ledgerData.goldStamps}
+                silverItems={ledgerData.silverItems}
+                selectedCustomer={selectedCustomer}
+              />
+
+              {/* 7 & 8. GOLD & SILVER SUMMARY + PAYMENT + LABOUR RUPEE ACCOUNT */}
+              <PaymentSummarySection
+                summary={currentSummary}
+                goldRatePer10g={goldRatePer10g}
+                silverRatePerKg={silverRatePerKg}
+                goldPayment={goldPayment}
+                setGoldPayment={setGoldPayment}
+                silverPayment={silverPayment}
+                setSilverPayment={setSilverPayment}
+                labourPayment={labourPayment}
+                setLabourPayment={setLabourPayment}
+                includePrevGold={includePrevGold}
+                setIncludePrevGold={setIncludePrevGold}
+                includePrevSilver={includePrevSilver}
+                setIncludePrevSilver={setIncludePrevSilver}
+                includePrevRupee={includePrevRupee}
+                setIncludePrevRupee={setIncludePrevRupee}
+              />
+
+              {/* 10 & 11. SAVE / PRINT / PDF ACTION BAR */}
+              <section
+                className="card"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  background: '#faf8f4',
+                }}
+              >
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn" onClick={() => resetBillForm(true)}>
+                    <RotateCcw size={15} /> Reset Bill
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      if (!selectedCustomerId) {
+                        showToast('Preview ke liye customer select karein.', 'error');
+                        return;
+                      }
+                      setPrintBillData(buildCurrentBillSnapshot());
+                      setPrintModalOpen(true);
+                    }}
+                  >
+                    <Printer size={15} /> Preview PDF / Share
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    onClick={() => handleSaveTransaction(false)}
+                  >
+                    <Save size={15} /> {editingTxId ? 'Update Entry' : 'Save Entry'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => handleSaveTransaction(true)}
+                  >
+                    <Printer size={15} /> {editingTxId ? 'Update & Print PDF' : 'Save & Print PDF'}
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+
+        {/* Modals */}
+        <CustomerModal
+          isOpen={customerModalOpen}
+          onClose={() => {
+            setCustomerModalOpen(false);
+            setEditingCustomer(null);
+          }}
+          onSave={handleSaveCustomer}
+          initialCustomer={editingCustomer}
+        />
+
+        <MasterSettingsModal
+          isOpen={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          customers={ledgerData.customers}
+          setCustomers={(nextCustomers) => {
+            updateLedgerField({ customers: nextCustomers });
+            if (selectedCustomerId && !nextCustomers.some((c) => c.id === selectedCustomerId)) {
+              setSelectedCustomerId('');
+            }
+          }}
+          transactions={ledgerData.transactions}
+          goldStamps={ledgerData.goldStamps}
+          setGoldStamps={(stamps) => updateLedgerField({ goldStamps: stamps })}
+          goldItems={ledgerData.goldItems}
+          setGoldItems={(gItems) => updateLedgerField({ goldItems: gItems })}
+          silverItems={ledgerData.silverItems}
+          setSilverItems={(sItems) => updateLedgerField({ silverItems: sItems })}
+          fullData={ledgerData}
+          onRestoreBackup={(restored) => {
+            setLedgerData({ ...DEFAULT_LEDGER_DATA, ...restored });
+            setSelectedCustomerId('');
+            resetBillForm(false);
+          }}
+        />
+
+        <PrintLedgerModal
+          isOpen={printModalOpen}
+          onClose={() => setPrintModalOpen(false)}
+          billData={printBillData}
+          onPrint={triggerPrint}
+        />
+      </div>
+
+      {/* Dedicated clean landscape print root (only visible during window.print()) */}
+      <div className="print-only-root">
+        <PrintableBill billData={printBillData || buildCurrentBillSnapshot()} />
+      </div>
+    </>
+  );
+}

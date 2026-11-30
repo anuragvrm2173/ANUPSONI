@@ -1,0 +1,25 @@
+{
+  "name": "gold-silver-fine-ledger",
+  "version": "1.0.0",
+  "description": "Gold & Silver Wholesale Fine Ledger",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.js",
+    "build": "vite build",
+    "start": "node server.js",
+    "test": "vitest run"
+  },
+  "keywords": ["gold", "silver", "wholesale", "ledger", "jewellery"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@vitejs/plugin-react": "^6.3.0",
+    "lucide-react": "^1.84.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}
