@@ -28,6 +28,17 @@ import {
   writePhoneLedger,
   getLastBackupTimestamp,
 } from './utils/phoneStorage.js';
+import {
+  getSavedGoogleClientId,
+  isDrivePrimaryEnabled,
+  setDrivePrimaryEnabled,
+  getStoredDriveSession,
+  clearStoredDriveSession,
+  getLastDriveSyncTimestamp,
+  requestDriveAccessToken,
+  readLiveLedgerFromDrive,
+  saveLiveLedgerToDrive,
+} from './utils/googleDrive.js';
 import LoginScreen from './components/LoginScreen.jsx';
 import CustomerModal from './components/CustomerModal.jsx';
 import MasterSettingsModal from './components/MasterSettingsModal.jsx';
@@ -58,6 +69,10 @@ export default function App() {
   const [authState, setAuthState] = useState({ checked: false, authenticated: false, username: '' });
   const [storageMode, setStorageMode] = useState('local'); // 'local' | 'cloud' | 'browser'
   const [lastBackupAt, setLastBackupAt] = useState(() => getLastBackupTimestamp());
+  const [driveClientId, setDriveClientId] = useState(() => getSavedGoogleClientId());
+  const [driveToken, setDriveToken] = useState(() => getStoredDriveSession()?.accessToken || '');
+  const [drivePrimary, setDrivePrimary] = useState(() => isDrivePrimaryEnabled());
+  const [lastDriveSyncAt, setLastDriveSyncAt] = useState(() => getLastDriveSyncTimestamp());
   const [ledgerData, setLedgerData] = useState(DEFAULT_LEDGER_DATA);
   const [isLoaded, setIsLoaded] = useState(false);
   const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'offline'
@@ -99,7 +114,66 @@ export default function App() {
     setTimeout(() => setToast(null), 3200);
   }
 
-  async function persistLedgerImmediately(nextLedger) {
+  async function handleConnectDrive(clientIdToUse) {
+    const token = await requestDriveAccessToken(clientIdToUse || driveClientId, 'consent');
+    setDriveToken(token);
+    setDrivePrimary(true);
+    setDrivePrimaryEnabled(true);
+
+    try {
+      const driveRes = await readLiveLedgerFromDrive(token);
+      if (driveRes.exists && driveRes.data) {
+        const hasLocalRecords =
+          (ledgerData.customers || []).length > 0 || (ledgerData.transactions || []).length > 0;
+        const driveCount =
+          (driveRes.data.customers || []).length + (driveRes.data.transactions || []).length;
+        if (!hasLocalRecords || (driveCount > 0 && window.confirm('Google Drive par purana ledger mila hai. Kya Drive ka data load karein? (Cancel karne par current data Drive par upload hoga)'))) {
+          const merged = { ...DEFAULT_LEDGER_DATA, ...driveRes.data };
+          skipNextPersist.current = true;
+          currentLedgerJsonRef.current = JSON.stringify(merged);
+          setLedgerData(merged);
+          setGoldRatePer10g(merged?.lastRates?.goldRatePer10g ?? '');
+          setSilverRatePerKg(merged?.lastRates?.silverRatePerKg ?? '');
+          await writePhoneLedger(merged);
+          showToast('Ledger loaded from Google Drive ✓');
+          return token;
+        }
+      }
+      const saved = await saveLiveLedgerToDrive(token, ledgerData, { includeDailySnapshot: true });
+      setLastDriveSyncAt(saved.syncedAt);
+      setSaveStatus('saved');
+      showToast('Current data uploaded to Google Drive ✓');
+    } catch (err) {
+      showToast(err.message || 'Drive sync error', 'error');
+    }
+    return token;
+  }
+
+  function handleDisconnectDrive() {
+    clearStoredDriveSession();
+    setDriveToken('');
+    setDrivePrimary(false);
+  }
+
+  async function saveToDriveSafely(nextLedger, isBillSave = false) {
+    if (!driveToken) return { ok: false, skipped: true };
+    try {
+      const res = await saveLiveLedgerToDrive(driveToken, nextLedger, {
+        includeDailySnapshot: isBillSave,
+      });
+      setLastDriveSyncAt(res.syncedAt);
+      return { ok: true };
+    } catch (err) {
+      if (err?.message === 'DRIVE_TOKEN_EXPIRED') {
+        clearStoredDriveSession();
+        setDriveToken('');
+        showToast('Google Drive session expired — header mein Drive Sync tap karke reconnect karein.', 'error');
+      }
+      return { ok: false, error: err };
+    }
+  }
+
+  async function persistLedgerImmediately(nextLedger, { isBillSave = false } = {}) {
     const serialized = JSON.stringify(nextLedger);
     currentLedgerJsonRef.current = serialized;
     skipNextPersist.current = true;
@@ -108,6 +182,17 @@ export default function App() {
     setLedgerData(nextLedger);
 
     await writePhoneLedger(nextLedger);
+
+    if (driveToken && drivePrimary) {
+      const driveResult = await saveToDriveSafely(nextLedger, isBillSave);
+      isSavingRef.current = false;
+      setSaveStatus(driveResult.ok ? 'saved' : 'offline');
+      return driveResult.ok;
+    }
+
+    if (driveToken) {
+      await saveToDriveSafely(nextLedger, isBillSave);
+    }
 
     if (storageMode === 'browser') {
       isSavingRef.current = false;
@@ -139,6 +224,48 @@ export default function App() {
 
   async function pullLatestFromServer(silent = false) {
     if (!authState.authenticated || isSavingRef.current) return;
+
+    if (drivePrimary) {
+      if (!driveToken) {
+        if (!silent && driveClientId) {
+          try {
+            await handleConnectDrive(driveClientId);
+          } catch (err) {
+            showToast(err.message || 'Drive reconnect failed', 'error');
+          }
+        }
+        return;
+      }
+      try {
+        const driveRes = await readLiveLedgerFromDrive(driveToken);
+        if (driveRes.exists && driveRes.data) {
+          const merged = { ...DEFAULT_LEDGER_DATA, ...driveRes.data };
+          const serialized = JSON.stringify(merged);
+          if (serialized !== currentLedgerJsonRef.current) {
+            skipNextPersist.current = true;
+            currentLedgerJsonRef.current = serialized;
+            setLedgerData(merged);
+            await writePhoneLedger(merged);
+            if (!silent) showToast('Latest data synced from Google Drive.');
+          } else if (!silent) {
+            showToast('Google Drive data already up to date.');
+          }
+        } else if (!silent) {
+          showToast('Google Drive synced.');
+        }
+        setSaveStatus('saved');
+      } catch (err) {
+        if (err?.message === 'DRIVE_TOKEN_EXPIRED') {
+          clearStoredDriveSession();
+          setDriveToken('');
+          if (!silent) showToast('Drive session expired — Connect Google Drive again.', 'error');
+        } else if (!silent) {
+          showToast('Google Drive sync failed.', 'error');
+        }
+      }
+      return;
+    }
+
     try {
       const res = await fetch('/api/ledger', { cache: 'no-store' });
       if (res.status === 401) {
@@ -211,6 +338,24 @@ export default function App() {
 
     let cancelled = false;
     async function load() {
+      if (drivePrimary && driveToken) {
+        try {
+          const driveRes = await readLiveLedgerFromDrive(driveToken);
+          if (!cancelled && driveRes.exists && driveRes.data) {
+            const merged = { ...DEFAULT_LEDGER_DATA, ...driveRes.data };
+            currentLedgerJsonRef.current = JSON.stringify(merged);
+            setLedgerData(merged);
+            setGoldRatePer10g(merged?.lastRates?.goldRatePer10g ?? '');
+            setSilverRatePerKg(merged?.lastRates?.silverRatePerKg ?? '');
+            await writePhoneLedger(merged);
+            setIsLoaded(true);
+            return;
+          }
+        } catch {
+          // Fall back to cached/server below
+        }
+      }
+
       try {
         const res = await fetch('/api/ledger', { cache: 'no-store' });
         if (res.status === 401) {
@@ -269,9 +414,10 @@ export default function App() {
     };
   }, [authState.authenticated]);
 
-  // Auto-sync from Cloud when switching back to this tab/device or every 25s
+  // Auto-sync from Google Drive or Cloud when switching back to this tab/device or every 25s
   useEffect(() => {
-    if (!authState.authenticated || !isLoaded || storageMode === 'browser') return;
+    if (!authState.authenticated || !isLoaded) return;
+    if (storageMode === 'browser' && !(drivePrimary && driveToken)) return;
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -293,7 +439,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
       clearInterval(interval);
     };
-  }, [authState.authenticated, isLoaded, storageMode]);
+  }, [authState.authenticated, isLoaded, storageMode, drivePrimary, driveToken]);
 
   // Persist changes to Cloud/PC store + Phone IndexedDB
   useEffect(() => {
@@ -309,6 +455,17 @@ export default function App() {
     setSaveStatus('saving');
     const timer = setTimeout(async () => {
       await writePhoneLedger(ledgerData);
+
+      if (driveToken && drivePrimary) {
+        const driveResult = await saveToDriveSafely(ledgerData, false);
+        isSavingRef.current = false;
+        if (!cancelled) setSaveStatus(driveResult.ok ? 'saved' : 'offline');
+        return;
+      }
+
+      if (driveToken) {
+        await saveToDriveSafely(ledgerData, false);
+      }
 
       if (storageMode === 'browser') {
         isSavingRef.current = false;
@@ -341,7 +498,7 @@ export default function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ledgerData, isLoaded, authState.authenticated, storageMode]);
+  }, [ledgerData, isLoaded, authState.authenticated, storageMode, driveToken, drivePrimary]);
 
   // Compute running balances for all customers
   const { customerBalances, txLedgers } = useMemo(
@@ -624,7 +781,7 @@ export default function App() {
       },
     };
 
-    persistLedgerImmediately(nextLedger);
+    persistLedgerImmediately(nextLedger, { isBillSave: true });
     setSavedBillTxId(savedTx.id);
     setSavedBillFingerprint(fp);
 
@@ -791,6 +948,10 @@ export default function App() {
                 <RefreshCw size={11} />
                 {saveStatus === 'saving'
                   ? 'Saving...'
+                  : drivePrimary && !driveToken
+                  ? 'Reconnect Drive'
+                  : driveToken && drivePrimary
+                  ? 'Google Drive ✓'
                   : saveStatus === 'offline'
                   ? 'Phone Cache'
                   : storageMode === 'cloud'
@@ -1196,6 +1357,19 @@ export default function App() {
           storageMode={storageMode}
           lastBackupAt={lastBackupAt}
           onBackupCompleted={(ts) => setLastBackupAt(ts)}
+          driveClientId={driveClientId}
+          setDriveClientId={setDriveClientId}
+          driveToken={driveToken}
+          drivePrimary={drivePrimary}
+          lastDriveSyncAt={lastDriveSyncAt}
+          onConnectDrive={handleConnectDrive}
+          onDisconnectDrive={handleDisconnectDrive}
+          onToggleDrivePrimary={(val) => {
+            setDrivePrimary(val);
+            setDrivePrimaryEnabled(val);
+            showToast(val ? 'Google Drive set as Primary Storage.' : 'Switched back to Vercel / Local Storage.');
+          }}
+          onDriveSynced={(ts) => setLastDriveSyncAt(ts)}
           customers={ledgerData.customers}
           setCustomers={(nextCustomers) => {
             updateLedgerField({ customers: nextCustomers });

@@ -1,6 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { X, Plus, Trash2, Download, Upload, Check, Pencil, Search, KeyRound, Share2, Cloud } from 'lucide-react';
+import {
+  X,
+  Plus,
+  Trash2,
+  Download,
+  Upload,
+  Check,
+  Pencil,
+  Search,
+  KeyRound,
+  Share2,
+  Cloud,
+  RefreshCw,
+  HardDrive,
+} from 'lucide-react';
 import { shareBackupToPhone, downloadBackupFile } from '../utils/phoneStorage.js';
+import {
+  saveGoogleClientId,
+  listDriveBackups,
+  downloadDriveFileJson,
+  createManualDriveBackup,
+} from '../utils/googleDrive.js';
 
 export default function MasterSettingsModal({
   isOpen,
@@ -9,6 +29,15 @@ export default function MasterSettingsModal({
   storageMode = 'local',
   lastBackupAt = '',
   onBackupCompleted,
+  driveClientId = '',
+  setDriveClientId,
+  driveToken = '',
+  drivePrimary = false,
+  lastDriveSyncAt = '',
+  onConnectDrive,
+  onDisconnectDrive,
+  onToggleDrivePrimary,
+  onDriveSynced,
   customers = [],
   setCustomers,
   transactions = [],
@@ -25,6 +54,14 @@ export default function MasterSettingsModal({
 }) {
   const [activeTab, setActiveTab] = useState(initialTab);
 
+  // Google Drive UI state
+  const [clientIdInput, setClientIdInput] = useState(driveClientId);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveMsg, setDriveMsg] = useState('');
+  const [driveErr, setDriveErr] = useState('');
+  const [driveBackups, setDriveBackups] = useState([]);
+  const [showDriveSetupHelp, setShowDriveSetupHelp] = useState(false);
+
   // Security / Login credentials state
   const [authCurrentOrMaster, setAuthCurrentOrMaster] = useState('');
   const [authNewUsername, setAuthNewUsername] = useState(currentUsername);
@@ -37,6 +74,9 @@ export default function MasterSettingsModal({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab || 'customers');
+      setClientIdInput(driveClientId || '');
+      setDriveMsg('');
+      setDriveErr('');
       setAuthNewUsername(currentUsername || '');
       setAuthCurrentOrMaster('');
       setAuthNewPassword('');
@@ -45,7 +85,7 @@ export default function MasterSettingsModal({
       setAuthErr('');
       setBackupMsg('');
     }
-  }, [isOpen, currentUsername, initialTab]);
+  }, [isOpen, currentUsername, initialTab, driveClientId]);
 
   // Customer master state
   const [custSearch, setCustSearch] = useState('');
@@ -256,6 +296,91 @@ export default function MasterSettingsModal({
     } else if (res.method === 'downloaded') {
       setBackupMsg(`Backup downloaded to phone: ${res.filename}`);
       if (onBackupCompleted) onBackupCompleted(res.savedAt);
+    }
+  }
+
+  async function handleConnectDriveClick() {
+    setDriveErr('');
+    setDriveMsg('');
+    const trimmed = clientIdInput.trim();
+    if (!trimmed) {
+      setDriveErr('Pehle Google OAuth Client ID enter karein.');
+      setShowDriveSetupHelp(true);
+      return;
+    }
+    saveGoogleClientId(trimmed);
+    if (setDriveClientId) setDriveClientId(trimmed);
+
+    setDriveBusy(true);
+    try {
+      const token = await onConnectDrive(trimmed);
+      if (token) {
+        const list = await listDriveBackups(token);
+        setDriveBackups(list.files || []);
+        setDriveMsg('Google Drive connected ✓ Ab har bill save par automatic Drive backup hoga.');
+      }
+    } catch (err) {
+      setDriveErr(err.message || 'Google Drive connect nahi ho saka.');
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  async function handleRefreshDriveList() {
+    if (!driveToken) return;
+    setDriveErr('');
+    setDriveBusy(true);
+    try {
+      const list = await listDriveBackups(driveToken);
+      setDriveBackups(list.files || []);
+      setDriveMsg(`Drive folder "FineLedger_Backups" mein ${(list.files || []).length} file(s) mili.`);
+    } catch (err) {
+      setDriveErr(err.message === 'DRIVE_TOKEN_EXPIRED' ? 'Session expired — Reconnect Google Drive dabayein.' : err.message);
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  async function handleBackupNowToDrive() {
+    if (!driveToken) return;
+    setDriveErr('');
+    setDriveMsg('');
+    setDriveBusy(true);
+    try {
+      const res = await createManualDriveBackup(driveToken, fullData);
+      if (onDriveSynced) onDriveSynced(res.syncedAt);
+      const list = await listDriveBackups(driveToken);
+      setDriveBackups(list.files || []);
+      setDriveMsg(`Backup saved to Google Drive: ${res.backupFile?.name || 'fine-ledger-backup.json'}`);
+    } catch (err) {
+      setDriveErr(err.message === 'DRIVE_TOKEN_EXPIRED' ? 'Session expired — Reconnect Google Drive dabayein.' : err.message);
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  async function handleRestoreFromDriveFile(file) {
+    if (!driveToken || !file?.id) return;
+    const ok = window.confirm(
+      `Google Drive file "${file.name}" se saara data restore karein? Current unsaved changes replace ho jayenge.`
+    );
+    if (!ok) return;
+
+    setDriveErr('');
+    setDriveMsg('');
+    setDriveBusy(true);
+    try {
+      const parsed = await downloadDriveFileJson(driveToken, file.id);
+      if (!parsed || !Array.isArray(parsed.customers) || !Array.isArray(parsed.transactions)) {
+        setDriveErr('Selected Drive file valid ledger backup nahi hai.');
+        return;
+      }
+      onRestoreBackup(parsed);
+      setDriveMsg(`Restored from Google Drive: ${file.name}`);
+    } catch (err) {
+      setDriveErr(err.message === 'DRIVE_TOKEN_EXPIRED' ? 'Session expired — Reconnect Google Drive dabayein.' : err.message);
+    } finally {
+      setDriveBusy(false);
     }
   }
 
@@ -1067,26 +1192,205 @@ export default function MasterSettingsModal({
 
           {activeTab === 'backup' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* GOOGLE DRIVE PRIMARY STORAGE & AUTO-BACKUP */}
+              <div className="sub-panel" style={{ marginTop: 0, borderColor: driveToken ? '#86efac' : 'var(--border-strong)', background: driveToken ? '#f0fdf4' : '#ffffff' }}>
+                <div className="sub-panel-title">
+                  <span style={{ color: driveToken ? '#15803d' : 'var(--text)' }}>
+                    <HardDrive size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                    Google Drive Direct Sync &amp; Auto-Backup
+                  </span>
+                  <span className="metal-pill" style={{ background: driveToken ? '#dcfce7' : '#f1f5f9', color: driveToken ? '#15803d' : '#475569' }}>
+                    {driveToken ? 'Connected ✓' : 'Not Connected'}
+                  </span>
+                </div>
+
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0 0 10px' }}>
+                  Google Drive connect karne ke baad <strong>Vercel ke jagah seedha aapke Google Drive</strong> (folder <code>FineLedger_Backups</code>) par live data save hoga, aur har baar Bill save karte hi automatic backup banega.
+                </p>
+
+                <div className="field" style={{ marginBottom: 10 }}>
+                  <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Google OAuth Client ID</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowDriveSetupHelp((v) => !v)}
+                      style={{ background: 'transparent', border: 'none', color: 'var(--gold)', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {showDriveSetupHelp ? 'Hide Setup Guide' : 'Client ID kaise banayein?'}
+                    </button>
+                  </label>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input
+                      className="input input-sm mono"
+                      style={{ flex: '1 1 240px' }}
+                      value={clientIdInput}
+                      onChange={(e) => {
+                        setClientIdInput(e.target.value);
+                        saveGoogleClientId(e.target.value);
+                        if (setDriveClientId) setDriveClientId(e.target.value);
+                      }}
+                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                    />
+                    {!driveToken ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={driveBusy}
+                        onClick={handleConnectDriveClick}
+                      >
+                        {driveBusy ? 'Connecting...' : 'Connect Google Drive'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={driveBusy}
+                        onClick={() => {
+                          if (onDisconnectDrive) onDisconnectDrive();
+                          setDriveBackups([]);
+                          setDriveMsg('Google Drive disconnected.');
+                        }}
+                      >
+                        Disconnect
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {showDriveSetupHelp && (
+                  <div className="alert-warn" style={{ marginBottom: 10, fontSize: '0.78rem', lineHeight: 1.55 }}>
+                    <strong>Google Client ID Setup (2 min, Free):</strong>
+                    <ol style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      <li><a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud Console</a> mein project banayein → <strong>Google Drive API</strong> Enable karein.</li>
+                      <li><strong>APIs &amp; Services → OAuth consent screen</strong> (External → Test users mein apna Gmail add karein).</li>
+                      <li><strong>Credentials → Create Credentials → OAuth client ID (Web application)</strong> → <strong>Authorized JavaScript origins</strong> mein add karein: <code>{typeof window !== 'undefined' ? window.location.origin : 'https://ramwholesale.vercel.app'}</code></li>
+                      <li>Jo Client ID mile use upar paste karke <strong>Connect Google Drive</strong> dabayein.</li>
+                    </ol>
+                  </div>
+                )}
+
+                {driveToken && (
+                  <>
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: '0.84rem',
+                        fontWeight: 600,
+                        marginBottom: 10,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={drivePrimary}
+                        onChange={(e) => onToggleDrivePrimary && onToggleDrivePrimary(e.target.checked)}
+                        style={{ width: 16, height: 16, accentColor: '#15803d' }}
+                      />
+                      <span>Vercel ke jagah Google Drive ko Primary Storage banayein (Auto-Sync &amp; Auto-Backup)</span>
+                    </label>
+
+                    {lastDriveSyncAt && (
+                      <div style={{ fontSize: '0.78rem', color: '#15803d', fontWeight: 600, marginBottom: 8 }}>
+                        Last Drive Sync: {new Date(lastDriveSyncAt).toLocaleString()}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-gold btn-sm"
+                        disabled={driveBusy}
+                        onClick={handleBackupNowToDrive}
+                      >
+                        <Upload size={14} /> Backup Now to Drive
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={driveBusy}
+                        onClick={handleRefreshDriveList}
+                      >
+                        <RefreshCw size={14} /> Load Drive Backups ({driveBackups.length})
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {driveErr && (
+                  <div className="alert-warn" style={{ marginTop: 8, color: '#b91c1c', background: '#fef2f2', borderColor: '#fecaca' }}>
+                    {driveErr}
+                  </div>
+                )}
+                {driveMsg && <div className="alert-credit" style={{ marginTop: 8 }}>{driveMsg}</div>}
+
+                {driveToken && driveBackups.length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
+                      GOOGLE DRIVE BACKUPS (Tap Restore to load):
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                      {driveBackups.map((file) => (
+                        <div
+                          key={file.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            background: '#ffffff',
+                            border: '1px solid var(--border)',
+                            borderRadius: 7,
+                            padding: '6px 10px',
+                            fontSize: '0.8rem',
+                          }}
+                        >
+                          <div>
+                            <strong className="mono">{file.name}</strong>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                              {file.modifiedTime ? new Date(file.modifiedTime).toLocaleString() : ''}
+                              {file.size ? ` • ${Math.max(1, Math.round(Number(file.size) / 1024))} KB` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={driveBusy}
+                            onClick={() => handleRestoreFromDriveFile(file)}
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* VERCEL / PC / PHONE FILE BACKUP */}
               <div className="sub-panel" style={{ marginTop: 0 }}>
                 <div className="sub-panel-title">
                   <span>
                     <Cloud size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                    Storage Status
+                    {driveToken && drivePrimary ? 'Fallback Local / Phone Backup' : 'Storage Status'}
                   </span>
                   <span className="metal-pill gold">
-                    {storageMode === 'cloud'
+                    {driveToken && drivePrimary
+                      ? 'Google Drive Primary ✓'
+                      : storageMode === 'cloud'
                       ? 'Multi-Device Cloud Sync ✓'
                       : storageMode === 'browser'
                       ? 'Phone Storage (IndexedDB)'
                       : 'Local PC File (data/ledger.json)'}
                   </span>
                 </div>
-                <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
-                  {storageMode === 'cloud'
-                    ? 'Aapka poora ledger Vercel Cloud Storage par automatic sync ho raha hai — kisi bhi phone ya PC se login karke same live data access aur save kar sakte hain.'
-                    : storageMode === 'browser'
-                    ? 'Data aapke phone ke browser storage (IndexedDB) mein save ho raha hai. Niche buttons se phone Files / WhatsApp / Google Drive mein backup zaroor save karein.'
-                    : 'Data local PC par data/ledger.json mein save ho raha hai. Phone ya Drive par backup rakhne ke liye niche buttons use karein.'}
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: 0 }}>
+                  {driveToken && drivePrimary
+                    ? 'Primary storage Google Drive par set hai. Neeche se manual phone file (.json) backup bhi le sakte hain.'
+                    : storageMode === 'cloud'
+                    ? 'Abhi Vercel Cloud Storage par sync ho raha hai. Upar se Google Drive connect karke Drive par shift kar sakte hain.'
+                    : 'Data local/phone storage mein save ho raha hai. Extra safety ke liye JSON download ya share karein.'}
                 </p>
                 {lastBackupAt && (
                   <div style={{ fontSize: '0.78rem', color: 'var(--success)', marginTop: 6, fontWeight: 600 }}>
@@ -1097,7 +1401,7 @@ export default function MasterSettingsModal({
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
                 <button type="button" className="btn btn-gold" onClick={handleSharePhoneBackup}>
-                  <Share2 size={15} /> Save / Share to Phone (Drive / WhatsApp)
+                  <Share2 size={15} /> Save / Share File to Phone
                 </button>
                 <button type="button" className="btn btn-primary" onClick={handleExportJson}>
                   <Download size={15} /> Download Backup (.json)
@@ -1108,17 +1412,6 @@ export default function MasterSettingsModal({
                 </label>
               </div>
               {backupMsg && <div className="alert-credit">{backupMsg}</div>}
-
-              {storageMode !== 'cloud' && (
-                <div className="sub-panel" style={{ marginTop: 2 }}>
-                  <div className="sub-panel-title">Vercel par Web / Multi-Phone Cloud Sync kaise chalu karein?</div>
-                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                    <li>Vercel Dashboard mein apna project kholein → <strong>Storage</strong> tab → <strong>Create / Connect Upstash Redis</strong> (Free tier).</li>
-                    <li>Redis connect karte hi Vercel automatic <code>UPSTASH_REDIS_REST_URL</code> aur <code>UPSTASH_REDIS_REST_TOKEN</code> add kar dega.</li>
-                    <li>Ek baar <strong>Redeploy</strong> karein — bas, aapka data live cloud par sync hone lagega!</li>
-                  </ol>
-                </div>
-              )}
             </div>
           )}
 
