@@ -71,6 +71,8 @@ export default function App() {
 
   // Current Transaction Form State
   const [editingTxId, setEditingTxId] = useState(null);
+  const [savedBillTxId, setSavedBillTxId] = useState(null);
+  const [savedBillFingerprint, setSavedBillFingerprint] = useState(null);
   const [txDate, setTxDate] = useState(getTodayIsoDate());
   const [txTime, setTxTime] = useState(getCurrentTimeString());
   const [goldRatePer10g, setGoldRatePer10g] = useState('');
@@ -93,6 +95,44 @@ export default function App() {
   function showToast(message, type = 'success') {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3200);
+  }
+
+  async function persistLedgerImmediately(nextLedger) {
+    const serialized = JSON.stringify(nextLedger);
+    currentLedgerJsonRef.current = serialized;
+    skipNextPersist.current = true;
+    isSavingRef.current = true;
+    setSaveStatus('saving');
+    setLedgerData(nextLedger);
+
+    await writePhoneLedger(nextLedger);
+
+    if (storageMode === 'browser') {
+      isSavingRef.current = false;
+      setSaveStatus('saved');
+      return true;
+    }
+
+    try {
+      const res = await fetch('/api/ledger', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: serialized,
+      });
+      if (res.status === 401) {
+        isSavingRef.current = false;
+        setAuthState({ checked: true, authenticated: false, username: '' });
+        return false;
+      }
+      isSavingRef.current = false;
+      setSaveStatus(res.ok ? 'saved' : 'offline');
+      return res.ok;
+    } catch {
+      isSavingRef.current = false;
+      setSaveStatus('offline');
+      return false;
+    }
   }
 
   async function pullLatestFromServer(silent = false) {
@@ -320,14 +360,15 @@ export default function App() {
     );
   }, [ledgerData.customers, customerSearch]);
 
-  // Previous balances for current bill (if editing an existing tx, use the balance BEFORE that tx!)
+  // Previous balances for current bill (if editing or viewing a just-saved bill, use balance BEFORE that tx!)
   const { prevGoldFine, prevSilverFine, prevRupeeDue } = useMemo(() => {
     if (!selectedCustomer) return { prevGoldFine: 0, prevSilverFine: 0, prevRupeeDue: 0 };
-    if (editingTxId && txLedgers[editingTxId]) {
+    const activeTxId = editingTxId || savedBillTxId;
+    if (activeTxId && txLedgers[activeTxId]) {
       return {
-        prevGoldFine: txLedgers[editingTxId].gold.prevFine,
-        prevSilverFine: txLedgers[editingTxId].silver.prevFine,
-        prevRupeeDue: txLedgers[editingTxId].labour.prevRupee,
+        prevGoldFine: txLedgers[activeTxId].gold.prevFine,
+        prevSilverFine: txLedgers[activeTxId].silver.prevFine,
+        prevRupeeDue: txLedgers[activeTxId].labour.prevRupee,
       };
     }
     const bal = customerBalances[selectedCustomer.id];
@@ -336,7 +377,7 @@ export default function App() {
       prevSilverFine: bal?.silverFineDue ?? selectedCustomer.openingSilverFine ?? 0,
       prevRupeeDue: bal?.rupeeBalance ?? getCustomerOpeningRupee(selectedCustomer),
     };
-  }, [selectedCustomer, editingTxId, txLedgers, customerBalances]);
+  }, [selectedCustomer, editingTxId, savedBillTxId, txLedgers, customerBalances]);
 
   const currentSummary = useMemo(
     () =>
@@ -389,12 +430,16 @@ export default function App() {
   }
 
   function handleSelectCustomer(id) {
+    if (id !== selectedCustomerId) {
+      setSavedBillTxId(null);
+      setSavedBillFingerprint(null);
+    }
     setSelectedCustomerId(id);
     const cust = ledgerData.customers.find((c) => c.id === id);
     if (!cust || items.length === 0) return;
 
     // Auto-fill wastage only on blank/unmodified new rows if desired; keep existing rows intact if editing
-    if (!editingTxId) {
+    if (!editingTxId && !savedBillTxId) {
       setItems((prev) =>
         prev.map((row) => ({
           ...row,
@@ -409,6 +454,8 @@ export default function App() {
 
   function resetBillForm(keepCustomer = true) {
     setEditingTxId(null);
+    setSavedBillTxId(null);
+    setSavedBillFingerprint(null);
     setTxDate(getTodayIsoDate());
     setTxTime(getCurrentTimeString());
     if (!keepCustomer) setSelectedCustomerId('');
@@ -419,6 +466,23 @@ export default function App() {
     setIncludePrevGold(true);
     setIncludePrevSilver(true);
     setIncludePrevRupee(true);
+  }
+
+  function getCurrentDraftFingerprint() {
+    return JSON.stringify({
+      customerId: selectedCustomerId,
+      date: txDate,
+      time: txTime,
+      goldRatePer10g: toNum(goldRatePer10g),
+      silverRatePerKg: toNum(silverRatePerKg),
+      items,
+      goldPayment,
+      silverPayment,
+      labourPayment,
+      includePrevGold,
+      includePrevSilver,
+      includePrevRupee,
+    });
   }
 
   function validateCurrentBill() {
@@ -463,18 +527,38 @@ export default function App() {
     };
   }
 
-  function handleSaveTransaction(andPrint = false) {
-    if (!validateCurrentBill()) return;
+  function handleSaveTransaction(andPrint = false, { autoFromExport = false } = {}) {
+    if (!validateCurrentBill()) return false;
+
+    const fp = getCurrentDraftFingerprint();
+    const isSameBillAlreadySaved = !editingTxId && savedBillFingerprint === fp;
+
+    if (isSameBillAlreadySaved) {
+      if (autoFromExport) {
+        return true;
+      }
+      const saveAgain = window.confirm(
+        'This bill is already saved. Do you want to save bill again?'
+      );
+      if (!saveAgain) {
+        if (andPrint) {
+          setPrintBillData(buildCurrentBillSnapshot());
+          setPrintModalOpen(true);
+        }
+        return false;
+      }
+    }
 
     const nowIso = new Date().toISOString();
     const cleanedItems = items.map((r) => ({ ...r }));
 
     let updatedTransactions;
     let savedTx;
+    const targetEditId = editingTxId || (!isSameBillAlreadySaved ? savedBillTxId : null);
 
-    if (editingTxId) {
+    if (targetEditId) {
       updatedTransactions = ledgerData.transactions.map((tx) => {
-        if (tx.id !== editingTxId) return tx;
+        if (tx.id !== targetEditId) return tx;
         const snapshot = {
           date: tx.date,
           time: tx.time,
@@ -529,25 +613,42 @@ export default function App() {
       updatedTransactions = [...ledgerData.transactions, savedTx];
     }
 
-    updateLedgerField({
+    const nextLedger = {
+      ...ledgerData,
       transactions: updatedTransactions,
       lastRates: {
         goldRatePer10g: goldRatePer10g === '' ? '' : toNum(goldRatePer10g),
         silverRatePerKg: silverRatePerKg === '' ? '' : toNum(silverRatePerKg),
       },
-    });
+    };
+
+    persistLedgerImmediately(nextLedger);
+    setSavedBillTxId(savedTx.id);
+    setSavedBillFingerprint(fp);
 
     if (andPrint) {
       setPrintBillData(buildCurrentBillSnapshot());
       setPrintModalOpen(true);
     }
 
-    showToast(editingTxId ? 'Entry updated & history saved.' : 'Bill / Payment saved to ledger.');
-    resetBillForm(true);
+    showToast(
+      editingTxId
+        ? 'Bill updated & synced ✓'
+        : autoFromExport
+        ? 'Bill auto-saved to cloud ✓'
+        : 'Bill saved to cloud ✓'
+    );
+
+    if (editingTxId) {
+      resetBillForm(true);
+    }
+    return true;
   }
 
   function handleLoadTransactionForEdit(tx) {
     setEditingTxId(tx.id);
+    setSavedBillTxId(null);
+    setSavedBillFingerprint(null);
     setTxDate(tx.date || getTodayIsoDate());
     setTxTime(tx.time || getCurrentTimeString());
     setSelectedCustomerId(tx.customerId || '');
@@ -597,6 +698,7 @@ export default function App() {
       silverRatePerKg: tx.silverRatePerKg,
       items: tx.items || [],
       summary,
+      isHistorical: true,
     });
     setPrintModalOpen(true);
   }
@@ -980,6 +1082,31 @@ export default function App() {
               />
 
               {/* 10 & 11. SAVE / PRINT / PDF ACTION BAR */}
+              {savedBillTxId && !editingTxId && (
+                <div
+                  className="card"
+                  style={{
+                    background: '#f0fdf4',
+                    borderColor: '#86efac',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '10px 14px',
+                  }}
+                >
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#15803d' }}>
+                    {savedBillFingerprint === getCurrentDraftFingerprint()
+                      ? 'Bill Saved to Database ✓ (Copy / Share / PDF bina duplicate ke ready hai)'
+                      : 'Bill modified — Save Bill dabakar update karein'}
+                  </div>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => resetBillForm(true)}>
+                    + New Bill
+                  </button>
+                </div>
+              )}
+
               <section
                 className="card"
                 style={{
@@ -987,17 +1114,17 @@ export default function App() {
                   flexWrap: 'wrap',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 12,
+                  gap: 10,
                   background: '#faf8f4',
                 }}
               >
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button type="button" className="btn" onClick={() => resetBillForm(true)}>
-                    <RotateCcw size={15} /> Reset Bill
+                    <RotateCcw size={15} /> {savedBillTxId ? 'New Bill' : 'Reset Bill'}
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <button
                     type="button"
                     className="btn"
@@ -1017,7 +1144,7 @@ export default function App() {
                     className="btn btn-gold"
                     onClick={() => handleSaveTransaction(false)}
                   >
-                    <Save size={15} /> {editingTxId ? 'Update Entry' : 'Save Entry'}
+                    <Save size={15} /> {editingTxId ? 'Update Bill' : 'Save Bill'}
                   </button>
                   <button
                     type="button"
@@ -1082,6 +1209,7 @@ export default function App() {
           onClose={() => setPrintModalOpen(false)}
           billData={printBillData}
           onPrint={triggerPrint}
+          onBeforeExport={() => handleSaveTransaction(false, { autoFromExport: true })}
         />
 
         {/* Mobile Bottom Navigation Bar */}

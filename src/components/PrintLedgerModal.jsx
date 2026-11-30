@@ -103,12 +103,19 @@ export function buildBillShareText(billData) {
   return lines.join('\n');
 }
 
-export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint }) {
+export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint, onBeforeExport }) {
   const [copied, setCopied] = useState(false);
 
   if (!isOpen || !billData) return null;
 
+  function triggerAutoSave() {
+    if (onBeforeExport && !billData.isHistorical) {
+      onBeforeExport();
+    }
+  }
+
   async function handleCopyText() {
+    triggerAutoSave();
     const text = buildBillShareText(billData);
     try {
       await navigator.clipboard.writeText(text);
@@ -120,6 +127,7 @@ export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint })
   }
 
   async function handleShare() {
+    triggerAutoSave();
     const text = buildBillShareText(billData);
     if (navigator.share) {
       try {
@@ -134,6 +142,11 @@ export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint })
     }
     const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(waUrl, '_blank', 'noopener,noreferrer');
+  }
+
+  function handlePrintClick() {
+    triggerAutoSave();
+    onPrint();
   }
 
   return (
@@ -162,7 +175,7 @@ export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint })
             <button type="button" className="btn" onClick={handleShare}>
               <Share2 size={15} /> Share / WhatsApp
             </button>
-            <button type="button" className="btn btn-primary" onClick={onPrint}>
+            <button type="button" className="btn btn-primary" onClick={handlePrintClick}>
               <Printer size={15} /> Print / Save PDF
             </button>
           </div>
