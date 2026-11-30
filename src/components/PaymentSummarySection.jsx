@@ -1,6 +1,6 @@
 import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { formatWeight, formatCurrency, toNum } from '../utils/ledgerMath.js';
+import { formatWeight, formatCurrency, formatWeightBalance, formatRupeeBalance, toNum } from '../utils/ledgerMath.js';
 
 export default function PaymentSummarySection({
   summary,
@@ -216,7 +216,7 @@ export default function PaymentSummarySection({
           <div className="summary-kv total">
             <span>Fine Gold Remaining {includePrevGold ? '' : '(This Bill)'}</span>
             <span className="mono" style={{ color: summary.gold.hasCredit ? '#1d4ed8' : 'var(--gold)' }}>
-              {formatWeight(summary.gold.remainingFine)} g
+              {formatWeightBalance(summary.gold.remainingFine)}
             </span>
           </div>
 
@@ -365,7 +365,7 @@ export default function PaymentSummarySection({
           <div className="summary-kv total">
             <span>Fine Silver Remaining {includePrevSilver ? '' : '(This Bill)'}</span>
             <span className="mono" style={{ color: summary.silver.hasCredit ? '#1d4ed8' : 'var(--silver)' }}>
-              {formatWeight(summary.silver.remainingFine)} g
+              {formatWeightBalance(summary.silver.remainingFine)}
             </span>
           </div>
 
@@ -458,10 +458,12 @@ export default function PaymentSummarySection({
               style={{
                 color: summary.labour.hasCredit ? '#1d4ed8' : 'var(--rupee)',
                 marginTop: 6,
-                fontSize: '1.35rem',
+                fontSize: summary.labour.hasCredit ? '1.12rem' : '1.35rem',
               }}
             >
-              Baaki: {formatCurrency(summary.labour.remainingRupee)}
+              {summary.labour.hasCredit
+                ? formatRupeeBalance(summary.labour.remainingRupee)
+                : `Baaki: ${formatCurrency(summary.labour.remainingRupee)}`}
             </div>
             <div className="kpi-sub">
               {summary.labour.hasCredit

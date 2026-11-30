@@ -5,6 +5,8 @@ import {
   calculateItemRow,
   formatWeight,
   formatCurrency,
+  formatWeightBalance,
+  formatRupeeBalance,
   formatDateDisplay,
   formatTimeDisplay,
   toNum,
@@ -69,7 +71,12 @@ export function buildBillShareText(billData) {
         summary.gold.payment.totalPaymentFine
       )}g`
     );
-    lines.push(`${singleMetal ? 'Baaki' : 'Gold Baaki'} = ${formatWeight(summary.gold.remainingFine)} g`);
+    const goldBalLabel = singleMetal ? 'Baaki' : 'Gold Baaki';
+    lines.push(
+      summary.gold.hasCredit
+        ? `${goldBalLabel} ${formatWeightBalance(summary.gold.remainingFine)}`
+        : `${goldBalLabel} = ${formatWeight(summary.gold.remainingFine)} g`
+    );
     lines.push(`${singleMetal ? 'Labour' : 'Gold Labour'} = ${formatCurrency(summary.gold.labourTotal)}`);
   }
 
@@ -83,7 +90,12 @@ export function buildBillShareText(billData) {
         summary.silver.payment.totalPaymentFine
       )}g`
     );
-    lines.push(`${singleMetal ? 'Baaki' : 'Silver Baaki'} = ${formatWeight(summary.silver.remainingFine)} g`);
+    const silverBalLabel = singleMetal ? 'Baaki' : 'Silver Baaki';
+    lines.push(
+      summary.silver.hasCredit
+        ? `${silverBalLabel} ${formatWeightBalance(summary.silver.remainingFine)}`
+        : `${silverBalLabel} = ${formatWeight(summary.silver.remainingFine)} g`
+    );
     lines.push(`${singleMetal ? 'Labour' : 'Silver Labour'} = ${formatCurrency(summary.silver.labourTotal)}`);
   }
 
@@ -97,7 +109,11 @@ export function buildBillShareText(billData) {
         summary.labour.cashReceived
       )}`
     );
-    lines.push(`Rupee Baaki = ${formatCurrency(summary.labour.remainingRupee)}`);
+    lines.push(
+      summary.labour.hasCredit
+        ? `Rupee Baaki ${formatRupeeBalance(summary.labour.remainingRupee)}`
+        : `Rupee Baaki = ${formatCurrency(summary.labour.remainingRupee)}`
+    );
   }
 
   return lines.join('\n');

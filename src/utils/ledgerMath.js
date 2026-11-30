@@ -63,6 +63,22 @@ export function formatCurrency(value) {
   return isNeg ? `-₹ ${formatted}` : `₹ ${formatted}`;
 }
 
+export function formatWeightBalance(value, decimals = 3) {
+  const rounded = roundHalfUp(value, decimals);
+  if (rounded < 0) {
+    return `= ${Math.abs(rounded).toFixed(decimals)} g advance jama`;
+  }
+  return `${rounded.toFixed(decimals)} g`;
+}
+
+export function formatRupeeBalance(value) {
+  const rounded = roundHalfUp(value, 2);
+  if (rounded < 0) {
+    return `= ${formatCurrency(Math.abs(rounded))} advance jama`;
+  }
+  return formatCurrency(rounded);
+}
+
 export function formatDateDisplay(isoDate) {
   if (!isoDate) return '';
   const parts = isoDate.split('-');

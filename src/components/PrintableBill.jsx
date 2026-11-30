@@ -3,6 +3,8 @@ import {
   calculateItemRow,
   formatWeight,
   formatCurrency,
+  formatWeightBalance,
+  formatRupeeBalance,
   formatDateDisplay,
   formatTimeDisplay,
   toNum,
@@ -175,7 +177,7 @@ export default function PrintableBill({ billData }) {
               </div>
               <div className="print-kv bold">
                 <span>Balance Fine Gold{summary.gold.includePrevBalance ? '' : ' (This Bill)'}:</span>
-                <span className="mono">{formatWeight(summary.gold.remainingFine)} g</span>
+                <span className="mono">{formatWeightBalance(summary.gold.remainingFine)}</span>
               </div>
             </div>
           )}
@@ -231,7 +233,7 @@ export default function PrintableBill({ billData }) {
               </div>
               <div className="print-kv bold">
                 <span>Balance Fine Silver{summary.silver.includePrevBalance ? '' : ' (This Bill)'}:</span>
-                <span className="mono">{formatWeight(summary.silver.remainingFine)} g</span>
+                <span className="mono">{formatWeightBalance(summary.silver.remainingFine)}</span>
               </div>
             </div>
           )}
@@ -258,7 +260,7 @@ export default function PrintableBill({ billData }) {
             </div>
             <div className="print-kv bold" style={{ borderTop: 'none', marginTop: 0, paddingTop: 2 }}>
               <span>Rupee Baaki{summary.labour.includePrevBalance ? '' : ' (This Bill)'}:</span>
-              <span className="mono">{formatCurrency(summary.labour.remainingRupee)}</span>
+              <span className="mono">{formatRupeeBalance(summary.labour.remainingRupee)}</span>
             </div>
           </div>
         </div>

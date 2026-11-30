@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   roundHalfUp,
   formatWeight,
+  formatWeightBalance,
+  formatRupeeBalance,
   calculateItemRow,
   calculateGoldPayment,
   calculateSilverPayment,
@@ -219,5 +221,12 @@ describe('Mixed Gold & Silver bill + Labour cash + Previous balance toggles', ()
     // Overall customer account keeps opening + today's delta
     expect(formatWeight(customerBalances.c1.goldFineDue)).toBe('19.144');
     expect(customerBalances.c1.rupeeBalance).toBe(2300);
+  });
+
+  it('formats advance jama cleanly when payment exceeds due', () => {
+    expect(formatWeightBalance(-39.5)).toBe('= 39.500 g advance jama');
+    expect(formatWeightBalance(9.144)).toBe('9.144 g');
+    expect(formatRupeeBalance(-500)).toBe('= ₹ 500 advance jama');
+    expect(formatRupeeBalance(500)).toBe('₹ 500');
   });
 });
