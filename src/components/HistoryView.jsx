@@ -1,13 +1,17 @@
 import React, { useState, useMemo } from 'react';
-import { Printer, Pencil, Trash2, Search, History, X } from 'lucide-react';
+import { Printer, Pencil, Trash2, Search, History, X, FileUp } from 'lucide-react';
 import {
   formatWeight,
+  formatWeightBalance,
+  formatRupeeBalance,
   formatCurrency,
   formatDateDisplay,
   formatTimeDisplay,
   getShortItemsLabel,
+  computeCustomerStatement,
   toNum,
 } from '../utils/ledgerMath.js';
+import { shareStatementPdfDirectly } from '../utils/billPdf.js';
 
 export default function HistoryView({
   customers,
@@ -20,6 +24,8 @@ export default function HistoryView({
   onEditCustomer,
 }) {
   const [selectedCustomerId, setSelectedCustomerId] = useState('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [revisionsTx, setRevisionsTx] = useState(null);
 
@@ -41,6 +47,8 @@ export default function HistoryView({
       })
       .filter((tx) => {
         if (selectedCustomerId !== 'ALL' && tx.customerId !== selectedCustomerId) return false;
+        if (fromDate && (tx.date || '') < fromDate) return false;
+        if (toDate && (tx.date || '') > toDate) return false;
         if (!q) return true;
         const cust = customerMap[tx.customerId];
         const hay = [
@@ -61,6 +69,19 @@ export default function HistoryView({
 
   const activeCustomer = selectedCustomerId !== 'ALL' ? customerMap[selectedCustomerId] : null;
   const activeBalance = activeCustomer ? customerBalances[activeCustomer.id] : null;
+
+  async function handleShareStatement(cust, useDateRange = false) {
+    if (!cust) return;
+    const stmt = computeCustomerStatement({
+      customer: cust,
+      transactions,
+      fromDate: useDateRange ? fromDate : '',
+      toDate: useDateRange ? toDate : '',
+    });
+    if (stmt) {
+      await shareStatementPdfDirectly(stmt);
+    }
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -94,15 +115,43 @@ export default function HistoryView({
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="date"
+                className="input input-sm mono"
+                style={{ width: 145 }}
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                title="From Date"
+              />
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>to</span>
+              <input
+                type="date"
+                className="input input-sm mono"
+                style={{ width: 145 }}
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                title="To Date"
+              />
+              {activeCustomer && (
+                <button
+                  type="button"
+                  className="btn btn-gold btn-sm"
+                  onClick={() => handleShareStatement(activeCustomer, true)}
+                >
+                  <FileUp size={14} /> Khata Statement PDF
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {activeCustomer && activeBalance && (
           <div className="balance-kpi-grid" style={{ marginBottom: 14 }}>
             <div className="kpi-box rupee">
-              <div className="kpi-label">Rupee Balance (Manual)</div>
+              <div className="kpi-label">Rupee Balance</div>
               <div className="kpi-value mono" style={{ color: 'var(--rupee)' }}>
-                {formatCurrency(activeBalance.rupeeBalance)}
+                {formatRupeeBalance(activeBalance.rupeeBalance)}
               </div>
               <button
                 type="button"
@@ -110,20 +159,20 @@ export default function HistoryView({
                 style={{ marginTop: 6, padding: '3px 8px' }}
                 onClick={() => onEditCustomer(activeCustomer)}
               >
-                Update Rupee / Account
+                Update Account
               </button>
             </div>
             <div className="kpi-box gold">
               <div className="kpi-label">Current Gold Fine Due</div>
               <div className="kpi-value mono" style={{ color: 'var(--gold)' }}>
-                {formatWeight(activeBalance.goldFineDue)} g
+                {formatWeightBalance(activeBalance.goldFineDue)}
               </div>
               <div className="kpi-sub">Opening: {formatWeight(activeCustomer.openingGoldFine)} g</div>
             </div>
             <div className="kpi-box silver">
               <div className="kpi-label">Current Silver Fine Due</div>
               <div className="kpi-value mono" style={{ color: 'var(--silver)' }}>
-                {formatWeight(activeBalance.silverFineDue)} g
+                {formatWeightBalance(activeBalance.silverFineDue)}
               </div>
               <div className="kpi-sub">Opening: {formatWeight(activeCustomer.openingSilverFine)} g</div>
             </div>
@@ -380,9 +429,19 @@ export default function HistoryView({
                         {formatCurrency(bal?.rupeeBalance ?? c.rupeeBalance ?? 0)}
                       </td>
                       <td>
-                        <button type="button" className="btn btn-sm" onClick={() => onEditCustomer(c)}>
-                          <Pencil size={13} /> Edit
-                        </button>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-gold"
+                            onClick={() => handleShareStatement(c, false)}
+                            title="Share Customer Khata PDF"
+                          >
+                            <FileUp size={13} /> Khata
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => onEditCustomer(c)}>
+                            <Pencil size={13} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -403,9 +462,14 @@ export default function HistoryView({
                         {c.shopName || '—'} {c.mobile ? `• ${c.mobile}` : ''}
                       </div>
                     </div>
-                    <button type="button" className="btn btn-sm" onClick={() => onEditCustomer(c)}>
-                      <Pencil size={13} /> Edit
-                    </button>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button type="button" className="btn btn-sm btn-gold" onClick={() => handleShareStatement(c, false)}>
+                        <FileUp size={13} /> Khata
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => onEditCustomer(c)}>
+                        <Pencil size={13} />
+                      </button>
+                    </div>
                   </div>
                   <div className="mobile-field-grid-3" style={{ fontSize: '0.76rem' }}>
                     <div className="kpi-box gold" style={{ padding: '5px 7px' }}>

@@ -14,6 +14,8 @@ import {
   HardDriveDownload,
   RefreshCw,
   FileUp,
+  TrendingUp,
+  Smartphone,
 } from 'lucide-react';
 import { DEFAULT_LEDGER_DATA, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
 import {
@@ -48,6 +50,7 @@ import PaymentSummarySection from './components/PaymentSummarySection.jsx';
 import PrintLedgerModal from './components/PrintLedgerModal.jsx';
 import PrintableBill from './components/PrintableBill.jsx';
 import HistoryView from './components/HistoryView.jsx';
+import DashboardView from './components/DashboardView.jsx';
 
 const LOCAL_CACHE_KEY = 'gold_silver_fine_ledger_cache_v1';
 
@@ -78,7 +81,8 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'offline'
 
   // Navigation & Modals
-  const [activeView, setActiveView] = useState('entry'); // 'entry' | 'history'
+  const [activeView, setActiveView] = useState('entry'); // 'entry' | 'history' | 'dashboard'
+  const [installPromptEvent, setInstallPromptEvent] = useState(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -872,6 +876,31 @@ export default function App() {
     }
   }
 
+  // Capture PWA Install Prompt on mobile/desktop Chrome
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    const onInstalled = () => setInstallPromptEvent(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  async function handleInstallApp() {
+    if (!installPromptEvent) return;
+    installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice;
+    if (choice?.outcome === 'accepted') {
+      setInstallPromptEvent(null);
+      showToast('App installed on your device ✓');
+    }
+  }
+
   function triggerPrint() {
     window.print();
   }
@@ -973,8 +1002,26 @@ export default function App() {
                 className={`nav-tab desktop-nav-tab ${activeView === 'history' ? 'active' : ''}`}
                 onClick={() => setActiveView('history')}
               >
-                <History size={15} /> Customer History ({ledgerData.transactions.length})
+                <History size={15} /> History ({ledgerData.transactions.length})
               </button>
+              <button
+                type="button"
+                className={`nav-tab desktop-nav-tab ${activeView === 'dashboard' ? 'active' : ''}`}
+                onClick={() => setActiveView('dashboard')}
+              >
+                <TrendingUp size={15} /> Hisaab
+              </button>
+              {installPromptEvent && (
+                <button
+                  type="button"
+                  className="nav-tab"
+                  style={{ background: '#d4a63a', color: '#1c1917', borderColor: '#d4a63a' }}
+                  onClick={handleInstallApp}
+                  title="Install as Phone App"
+                >
+                  <Smartphone size={14} /> Install App
+                </button>
+              )}
               <button
                 type="button"
                 className="nav-tab desktop-nav-tab"
@@ -1023,7 +1070,19 @@ export default function App() {
         )}
 
         <main className="main-content">
-          {activeView === 'history' ? (
+          {activeView === 'dashboard' ? (
+            <DashboardView
+              customers={ledgerData.customers}
+              transactions={ledgerData.transactions}
+              customerBalances={customerBalances}
+              onStartBillForCustomer={(custId) => {
+                resetBillForm(false);
+                setSelectedCustomerId(custId);
+                setActiveView('entry');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          ) : activeView === 'history' ? (
             <HistoryView
               customers={ledgerData.customers}
               transactions={ledgerData.transactions}
@@ -1428,6 +1487,17 @@ export default function App() {
           >
             <History size={18} />
             <span>History</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-nav-btn ${activeView === 'dashboard' && !settingsOpen ? 'active' : ''}`}
+            onClick={() => {
+              setSettingsOpen(false);
+              setActiveView('dashboard');
+            }}
+          >
+            <TrendingUp size={18} />
+            <span>Hisaab</span>
           </button>
           <button
             type="button"

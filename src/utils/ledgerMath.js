@@ -393,3 +393,208 @@ export function getShortItemsLabel(tx) {
   if (names.length <= 2) return names.join(', ');
   return `${names[0]}, ${names[1]} +${names.length - 2}`;
 }
+
+/**
+ * Computes daily hisaab totals (billed fine, form/cash received, labour & cash in) for a specific ISO date.
+ */
+export function computeDateSummary(transactions = [], targetDate = '') {
+  const dayTxs = targetDate ? transactions.filter((t) => t.date === targetDate) : transactions;
+
+  const acc = {
+    date: targetDate,
+    entryCount: dayTxs.length,
+    goldFineBilled: 0,
+    goldFormFineReceived: 0,
+    goldCashReceived: 0,
+    goldCashConvertedFine: 0,
+    goldTotalFineReceived: 0,
+    silverFineBilled: 0,
+    silverFormFineReceived: 0,
+    silverCashReceived: 0,
+    silverCashConvertedFine: 0,
+    silverTotalFineReceived: 0,
+    totalLabourBilled: 0,
+    labourCashReceived: 0,
+    totalCashReceived: 0,
+  };
+
+  for (const tx of dayTxs) {
+    const s = calculateTransactionSummary({
+      items: tx.items || [],
+      goldRatePer10g: tx.goldRatePer10g,
+      silverRatePerKg: tx.silverRatePerKg,
+      goldPayment: tx.goldPayment,
+      silverPayment: tx.silverPayment,
+      labourPayment: tx.labourPayment,
+    });
+
+    acc.goldFineBilled += s.gold.fineTotal;
+    acc.goldFormFineReceived += s.gold.payment.formFineTotal;
+    acc.goldCashReceived += s.gold.payment.cashReceived;
+    acc.goldCashConvertedFine += s.gold.payment.cashConvertedFine;
+    acc.goldTotalFineReceived += s.gold.payment.totalPaymentFine;
+
+    acc.silverFineBilled += s.silver.fineTotal;
+    acc.silverFormFineReceived += s.silver.payment.formFineTotal;
+    acc.silverCashReceived += s.silver.payment.cashReceived;
+    acc.silverCashConvertedFine += s.silver.payment.cashConvertedFine;
+    acc.silverTotalFineReceived += s.silver.payment.totalPaymentFine;
+
+    acc.totalLabourBilled += s.labour.totalLabour;
+    acc.labourCashReceived += s.labour.cashReceived;
+  }
+
+  acc.totalCashReceived = acc.goldCashReceived + acc.silverCashReceived + acc.labourCashReceived;
+  return acc;
+}
+
+/**
+ * Computes total market receivable, customer advance credits, and ranked due list across all customers.
+ */
+export function computeMarketTotals(customers = [], customerBalances = {}) {
+  let netGoldDue = 0;
+  let netSilverDue = 0;
+  let netRupeeDue = 0;
+  let totalGoldReceivable = 0;
+  let totalSilverReceivable = 0;
+  let totalRupeeReceivable = 0;
+  let totalGoldAdvance = 0;
+  let totalSilverAdvance = 0;
+  let totalRupeeAdvance = 0;
+
+  const customerRows = customers.map((c) => {
+    const bal = customerBalances[c.id];
+    const goldDue = bal ? bal.goldFineDue : toNum(c.openingGoldFine);
+    const silverDue = bal ? bal.silverFineDue : toNum(c.openingSilverFine);
+    const rupeeDue = bal ? bal.rupeeBalance : getCustomerOpeningRupee(c);
+
+    netGoldDue += goldDue;
+    netSilverDue += silverDue;
+    netRupeeDue += rupeeDue;
+
+    if (roundHalfUp(goldDue, 3) > 0) totalGoldReceivable += goldDue;
+    else if (roundHalfUp(goldDue, 3) < 0) totalGoldAdvance += Math.abs(goldDue);
+
+    if (roundHalfUp(silverDue, 3) > 0) totalSilverReceivable += silverDue;
+    else if (roundHalfUp(silverDue, 3) < 0) totalSilverAdvance += Math.abs(silverDue);
+
+    if (roundHalfUp(rupeeDue, 2) > 0) totalRupeeReceivable += rupeeDue;
+    else if (roundHalfUp(rupeeDue, 2) < 0) totalRupeeAdvance += Math.abs(rupeeDue);
+
+    return {
+      customer: c,
+      goldDue,
+      silverDue,
+      rupeeDue,
+      txCount: bal?.transactions?.length || 0,
+    };
+  });
+
+  const rankedCustomers = [...customerRows].sort((a, b) => {
+    const scoreA = Math.abs(a.goldDue) * 1000 + Math.abs(a.silverDue) * 10 + Math.abs(a.rupeeDue) * 0.01;
+    const scoreB = Math.abs(b.goldDue) * 1000 + Math.abs(b.silverDue) * 10 + Math.abs(b.rupeeDue) * 0.01;
+    return scoreB - scoreA;
+  });
+
+  return {
+    netGoldDue,
+    netSilverDue,
+    netRupeeDue,
+    totalGoldReceivable,
+    totalSilverReceivable,
+    totalRupeeReceivable,
+    totalGoldAdvance,
+    totalSilverAdvance,
+    totalRupeeAdvance,
+    rankedCustomers,
+  };
+}
+
+/**
+ * Builds a chronological Customer Khata Statement for an optional [fromDate, toDate] range.
+ */
+export function computeCustomerStatement({ customer, transactions = [], fromDate = '', toDate = '' }) {
+  if (!customer) return null;
+
+  let runningGold = toNum(customer.openingGoldFine);
+  let runningSilver = toNum(customer.openingSilverFine);
+  let runningRupee = getCustomerOpeningRupee(customer);
+
+  const custTxs = transactions
+    .filter((t) => t.customerId === customer.id)
+    .sort((a, b) => {
+      const d = (a.date || '').localeCompare(b.date || '');
+      if (d !== 0) return d;
+      const tm = (a.time || '').localeCompare(b.time || '');
+      if (tm !== 0) return tm;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+
+  let periodOpening = {
+    gold: runningGold,
+    silver: runningSilver,
+    rupee: runningRupee,
+  };
+  let periodStarted = !fromDate;
+  const rows = [];
+
+  for (const tx of custTxs) {
+    const s = calculateTransactionSummary({
+      items: tx.items || [],
+      goldRatePer10g: tx.goldRatePer10g,
+      silverRatePerKg: tx.silverRatePerKg,
+      goldPayment: tx.goldPayment,
+      silverPayment: tx.silverPayment,
+      labourPayment: tx.labourPayment,
+      prevGoldFine: runningGold,
+      prevSilverFine: runningSilver,
+      prevRupeeDue: runningRupee,
+    });
+
+    runningGold += s.gold.netChange;
+    runningSilver += s.silver.netChange;
+    runningRupee += s.labour.netChange;
+
+    if (fromDate && (tx.date || '') < fromDate) {
+      periodOpening = { gold: runningGold, silver: runningSilver, rupee: runningRupee };
+      continue;
+    }
+
+    periodStarted = true;
+    if (toDate && (tx.date || '') > toDate) {
+      continue;
+    }
+
+    const goldForms = (tx.goldPayment?.forms || []).map((f) => f.formNo?.trim()).filter(Boolean);
+    const silverForms = (tx.silverPayment?.forms || []).map((f) => f.formNo?.trim()).filter(Boolean);
+    const formTags = [...goldForms.map((n) => `Au:${n}`), ...silverForms.map((n) => `Ag:${n}`)];
+
+    rows.push({
+      tx,
+      summary: s,
+      itemsLabel: getShortItemsLabel(tx),
+      formTags,
+      afterGold: runningGold,
+      afterSilver: runningSilver,
+      afterRupee: runningRupee,
+    });
+  }
+
+  if (!periodStarted) {
+    periodOpening = { gold: runningGold, silver: runningSilver, rupee: runningRupee };
+  }
+
+  const lastRow = rows[rows.length - 1];
+  const closingBalance = lastRow
+    ? { gold: lastRow.afterGold, silver: lastRow.afterSilver, rupee: lastRow.afterRupee }
+    : { ...periodOpening };
+
+  return {
+    customer,
+    fromDate,
+    toDate,
+    periodOpening,
+    rows,
+    closingBalance,
+  };
+}

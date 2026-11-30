@@ -9,6 +9,9 @@ import {
   calculateSilverPayment,
   calculateTransactionSummary,
   computeCustomerLedgers,
+  computeDateSummary,
+  computeMarketTotals,
+  computeCustomerStatement,
 } from './ledgerMath.js';
 
 describe('Rounding rules (3 decimal places, 4th digit 0-4 keep / 5-9 round up)', () => {
@@ -228,5 +231,60 @@ describe('Mixed Gold & Silver bill + Labour cash + Previous balance toggles', ()
     expect(formatWeightBalance(9.144)).toBe('9.144 g');
     expect(formatRupeeBalance(-500)).toBe('= ₹ 500 advance jama');
     expect(formatRupeeBalance(500)).toBe('₹ 500');
+  });
+
+  it('computes daily summary, market totals, and date-filtered customer statement', () => {
+    const customers = [
+      { id: 'c1', name: 'Ram', openingGoldFine: 5, openingSilverFine: 0, openingRupeeBalance: 1000 },
+      { id: 'c2', name: 'Shyam', openingGoldFine: -2, openingSilverFine: 100, openingRupeeBalance: 0 },
+    ];
+    const transactions = [
+      {
+        id: 't1',
+        customerId: 'c1',
+        date: '2026-11-28',
+        time: '10:00',
+        goldRatePer10g: 130000,
+        items: [{ metal: 'Gold', itemName: 'J Tops', stamp: 'RR', grossWt: 10, lessWt: 1, touch: 91.6, wastage: 10, labour: 500 }],
+        goldPayment: { forms: [{ formNo: 'GF-1', fineGold: 2 }], cashReceived: 0 },
+        labourPayment: { cashReceived: 200 },
+      },
+      {
+        id: 't2',
+        customerId: 'c1',
+        date: '2026-11-30',
+        time: '15:00',
+        goldRatePer10g: 130000,
+        items: [],
+        goldPayment: { forms: [], cashReceived: 26000 },
+        labourPayment: { cashReceived: 300 },
+      },
+    ];
+
+    const { customerBalances } = computeCustomerLedgers(customers, transactions);
+    const day30 = computeDateSummary(transactions, '2026-11-30');
+    expect(day30.entryCount).toBe(1);
+    expect(formatWeight(day30.goldTotalFineReceived)).toBe('2.000');
+    expect(day30.totalCashReceived).toBe(26300);
+
+    const market = computeMarketTotals(customers, customerBalances);
+    // c1 gold due: 5 + 9.144 - 2 - 2 = 10.144; c2 gold due: -2 (advance)
+    expect(formatWeight(market.totalGoldReceivable)).toBe('10.144');
+    expect(formatWeight(market.totalGoldAdvance)).toBe('2.000');
+    expect(formatWeight(market.netGoldDue)).toBe('8.144');
+    expect(formatWeight(market.totalSilverReceivable)).toBe('100.000');
+
+    const stmt = computeCustomerStatement({
+      customer: customers[0],
+      transactions,
+      fromDate: '2026-11-29',
+      toDate: '2026-11-30',
+    });
+    // Opening as of 29 Nov includes t1: 5 + 9.144 - 2 = 12.144g, rupee 1000 + 500 - 200 = 1300
+    expect(formatWeight(stmt.periodOpening.gold)).toBe('12.144');
+    expect(stmt.periodOpening.rupee).toBe(1300);
+    expect(stmt.rows.length).toBe(1);
+    expect(formatWeight(stmt.closingBalance.gold)).toBe('10.144');
+    expect(stmt.closingBalance.rupee).toBe(1000);
   });
 });

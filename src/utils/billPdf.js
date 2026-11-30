@@ -297,16 +297,11 @@ export function generateBillPdfFile(billData) {
   return { blob, file, filename };
 }
 
-export async function shareBillPdfDirectly(billData) {
-  const { blob, file, filename } = generateBillPdfFile(billData);
-
+async function sharePdfInMemory(blob, file, filename, title) {
   if (typeof navigator !== 'undefined' && navigator.share) {
     try {
       if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `Ledger Bill - ${billData?.customer?.name || 'Customer'}`,
-          files: [file],
-        });
+        await navigator.share({ title, files: [file] });
         return { status: 'shared', filename };
       }
     } catch (err) {
@@ -316,10 +311,160 @@ export async function shareBillPdfDirectly(billData) {
     }
   }
 
-  // Fallback for desktop browsers that do not support Web Share with PDF files:
-  // Open in-memory PDF preview tab without downloading to disk.
   const url = URL.createObjectURL(blob);
   window.open(url, '_blank', 'noopener,noreferrer');
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return { status: 'opened_preview', filename };
+}
+
+export async function shareBillPdfDirectly(billData) {
+  const { blob, file, filename } = generateBillPdfFile(billData);
+  return sharePdfInMemory(blob, file, filename, `Ledger Bill - ${billData?.customer?.name || 'Customer'}`);
+}
+
+export function generateStatementPdfDoc(statement) {
+  const { customer, fromDate, toDate, periodOpening, rows = [], closingBalance } = statement;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 12;
+  const contentWidth = pageWidth - margin * 2;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text('CUSTOMER KHATA STATEMENT', pageWidth / 2, 15, { align: 'center' });
+  doc.setDrawColor(28, 25, 23);
+  doc.setLineWidth(0.6);
+  doc.line(margin, 18, pageWidth - margin, 18);
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(180, 190, 200);
+  doc.setLineWidth(0.3);
+  doc.rect(margin, 21, contentWidth, 21, 'FD');
+
+  doc.setFontSize(9.2);
+  const colW = contentWidth / 3;
+  const drawMeta = (colIdx, rowIdx, label, val) => {
+    const x = margin + 3 + colIdx * colW;
+    const y = 26.5 + rowIdx * 6;
+    doc.setFont('helvetica', 'bold');
+    doc.text(label, x, y);
+    const lw = doc.getTextWidth(label + ' ');
+    doc.setFont('helvetica', 'normal');
+    doc.text(String(val || '—'), x + lw, y);
+  };
+
+  const periodStr =
+    fromDate || toDate
+      ? `${fromDate ? formatDateDisplay(fromDate) : 'Start'} to ${toDate ? formatDateDisplay(toDate) : 'Today'}`
+      : 'All Dates';
+
+  drawMeta(0, 0, 'Customer:', customer?.name || '—');
+  drawMeta(1, 0, 'Shop:', customer?.shopName || '—');
+  drawMeta(2, 0, 'Mobile:', customer?.mobile || '—');
+  drawMeta(0, 1, 'Period:', periodStr);
+  drawMeta(1, 1, 'Entries:', String(rows.length));
+  drawMeta(2, 1, 'Printed:', formatDateDisplay(new Date().toISOString().slice(0, 10)));
+  drawMeta(0, 2, 'Opening Gold:', formatWeightBalance(periodOpening.gold));
+  drawMeta(1, 2, 'Opening Silver:', formatWeightBalance(periodOpening.silver));
+  drawMeta(2, 2, 'Opening Rupee:', formatPdfRupeeBalance(periodOpening.rupee));
+
+  const headCols = [
+    'Date / Time',
+    'Items / Particulars',
+    'Au Bill',
+    'Au Pay',
+    'Au Bal',
+    'Ag Bill',
+    'Ag Pay',
+    'Ag Bal',
+    'Lab / Rs. Paid',
+    'Rs. Bal',
+  ];
+
+  const bodyRows =
+    rows.length === 0
+      ? [[{ content: 'No transactions in selected date range', colSpan: 10, styles: { halign: 'center' } }]]
+      : rows.map((r) => {
+          const dt = `${formatDateDisplay(r.tx.date)}${r.tx.time ? `\n${formatTimeDisplay(r.tx.time)}` : ''}`;
+          const part = `${r.itemsLabel}${r.formTags.length ? `\n(${r.formTags.join(', ')})` : ''}`;
+          const s = r.summary;
+          return [
+            dt,
+            part,
+            s.gold.fineTotal ? formatWeight(s.gold.fineTotal) : '—',
+            s.gold.payment.totalPaymentFine ? formatWeight(s.gold.payment.totalPaymentFine) : '—',
+            formatWeightBalance(r.afterGold),
+            s.silver.fineTotal ? formatWeight(s.silver.fineTotal) : '—',
+            s.silver.payment.totalPaymentFine ? formatWeight(s.silver.payment.totalPaymentFine) : '—',
+            formatWeightBalance(r.afterSilver),
+            `${s.labour.totalLabour ? formatPdfCurrency(s.labour.totalLabour) : 'Rs. 0'} / ${
+              s.labour.cashReceived ? formatPdfCurrency(s.labour.cashReceived) : 'Rs. 0'
+            }`,
+            formatPdfRupeeBalance(r.afterRupee),
+          ];
+        });
+
+  autoTable(doc, {
+    startY: 46,
+    margin: { left: margin, right: margin },
+    head: [headCols],
+    body: bodyRows,
+    theme: 'grid',
+    styles: {
+      fontSize: 8,
+      cellPadding: 2,
+      lineColor: [71, 85, 105],
+      lineWidth: 0.25,
+      textColor: [17, 17, 17],
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [28, 25, 23],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right', fontStyle: 'bold' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right', fontStyle: 'bold' },
+      8: { halign: 'right' },
+      9: { halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  let finalY = (doc.lastAutoTable?.finalY || 70) + 6;
+  if (finalY > pageHeight - 28) {
+    doc.addPage();
+    finalY = 15;
+  }
+
+  doc.setFillColor(250, 248, 244);
+  doc.setDrawColor(28, 25, 23);
+  doc.setLineWidth(0.4);
+  doc.rect(margin, finalY, contentWidth, 16, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('CLOSING BALANCE SUMMARY:', margin + 3, finalY + 5.5);
+  doc.setFontSize(9.5);
+  doc.text(`Gold: ${formatWeightBalance(closingBalance.gold)}`, margin + 3, finalY + 12);
+  doc.text(`Silver: ${formatWeightBalance(closingBalance.silver)}`, margin + contentWidth / 3, finalY + 12);
+  doc.text(`Rupee: ${formatPdfRupeeBalance(closingBalance.rupee)}`, margin + (contentWidth * 2) / 3, finalY + 12);
+
+  return doc;
+}
+
+export async function shareStatementPdfDirectly(statement) {
+  const doc = generateStatementPdfDoc(statement);
+  const rawName = (statement?.customer?.name || 'Customer')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const filename = `${rawName || 'Customer'}_Khata_Statement.pdf`;
+  const blob = doc.output('blob');
+  const file = new File([blob], filename, { type: 'application/pdf' });
+  return sharePdfInMemory(blob, file, filename, `Khata Statement - ${statement?.customer?.name || 'Customer'}`);
 }
