@@ -13,6 +13,7 @@ import {
   LogOut,
   HardDriveDownload,
   RefreshCw,
+  FileUp,
 } from 'lucide-react';
 import { DEFAULT_LEDGER_DATA, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
 import {
@@ -21,6 +22,7 @@ import {
   getCustomerOpeningRupee,
   toNum,
 } from './utils/ledgerMath.js';
+import { shareBillPdfDirectly } from './utils/billPdf.js';
 import {
   readPhoneLedger,
   writePhoneLedger,
@@ -703,6 +705,16 @@ export default function App() {
     setPrintModalOpen(true);
   }
 
+  async function handleDirectSharePdf() {
+    if (!validateCurrentBill()) return;
+    handleSaveTransaction(false, { autoFromExport: true });
+    const snapshot = buildCurrentBillSnapshot();
+    const res = await shareBillPdfDirectly(snapshot);
+    if (res.status === 'opened_preview') {
+      showToast('In-memory PDF preview opened (desktop browser).');
+    }
+  }
+
   function triggerPrint() {
     window.print();
   }
@@ -1149,9 +1161,16 @@ export default function App() {
                   <button
                     type="button"
                     className="btn btn-primary"
+                    onClick={handleDirectSharePdf}
+                  >
+                    <FileUp size={15} /> Share PDF
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
                     onClick={() => handleSaveTransaction(true)}
                   >
-                    <Printer size={15} /> {editingTxId ? 'Update & Print PDF' : 'Save & Print PDF'}
+                    <Printer size={15} /> {editingTxId ? 'Update & Print' : 'Print / Save PDF'}
                   </button>
                 </div>
               </section>

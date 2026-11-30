@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X, Printer, Share2, Copy, Check } from 'lucide-react';
+import { X, Printer, Share2, Copy, Check, FileUp } from 'lucide-react';
 import PrintableBill from './PrintableBill.jsx';
+import { shareBillPdfDirectly } from '../utils/billPdf.js';
 import {
   calculateItemRow,
   formatWeight,
@@ -121,12 +122,22 @@ export function buildBillShareText(billData) {
 
 export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint, onBeforeExport }) {
   const [copied, setCopied] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState('');
 
   if (!isOpen || !billData) return null;
 
   function triggerAutoSave() {
     if (onBeforeExport && !billData.isHistorical) {
       onBeforeExport();
+    }
+  }
+
+  async function handleSharePdf() {
+    triggerAutoSave();
+    setPdfNotice('');
+    const res = await shareBillPdfDirectly(billData);
+    if (res.status === 'opened_preview') {
+      setPdfNotice('Is browser par direct PDF file share supported nahi hai — in-memory PDF preview tab khola gaya hai.');
     }
   }
 
@@ -181,7 +192,7 @@ export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint, o
 
         <div className="modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            Tip: Print dialog mein <strong>Save as PDF</strong> aur <strong>Landscape</strong> choose karein.
+            {pdfNotice || 'Share PDF dabane par bill memory mein PDF banakar bina device save kiye share hoga.'}
           </span>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn" onClick={handleCopyText}>
@@ -189,7 +200,10 @@ export default function PrintLedgerModal({ isOpen, onClose, billData, onPrint, o
               {copied ? 'Copied!' : 'Copy Text'}
             </button>
             <button type="button" className="btn" onClick={handleShare}>
-              <Share2 size={15} /> Share / WhatsApp
+              <Share2 size={15} /> Share Text
+            </button>
+            <button type="button" className="btn btn-gold" onClick={handleSharePdf}>
+              <FileUp size={15} /> Share PDF
             </button>
             <button type="button" className="btn btn-primary" onClick={handlePrintClick}>
               <Printer size={15} /> Print / Save PDF
