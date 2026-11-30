@@ -3,5 +3,5 @@
   <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="#d4a63a" stroke-width="14"/>
   <circle cx="256" cy="212" r="102" fill="#d4a63a" opacity="0.16"/>
   <path d="M256 122 L338 204 L256 286 L174 204 Z" fill="#f6d57a" stroke="#d4a63a" stroke-width="10"/>
-  <text x="256" y="388" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="74" fill="#f6d57a" letter-spacing="4">LEDGER</text>
+  <text x="256" y="388" text-anchor="middle" font-family="Arial, sans-serif" font-weight="800" font-size="60" fill="#f6d57a" letter-spacing="3">WHOLESALE</text>
 </svg>
