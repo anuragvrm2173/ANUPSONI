@@ -70,6 +70,17 @@ export function formatDateDisplay(isoDate) {
   return `${parts[2]}-${parts[1]}-${parts[0]}`;
 }
 
+export function formatTimeDisplay(timeStr) {
+  if (!timeStr) return '';
+  const [hRaw, mRaw] = timeStr.split(':');
+  const h = Number(hRaw);
+  const m = Number(mRaw);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return timeStr;
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+}
+
 export function formatShortDate(isoDate) {
   if (!isoDate) return '';
   const parts = isoDate.split('-');
@@ -295,6 +306,8 @@ export function computeCustomerLedgers(customers = [], transactions = []) {
   const sortedTxs = [...transactions].sort((a, b) => {
     const dateCmp = (a.date || '').localeCompare(b.date || '');
     if (dateCmp !== 0) return dateCmp;
+    const timeCmp = (a.time || '').localeCompare(b.time || '');
+    if (timeCmp !== 0) return timeCmp;
     return (a.createdAt || '').localeCompare(b.createdAt || '');
   });
 

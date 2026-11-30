@@ -11,7 +11,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { DEFAULT_LEDGER_DATA, getTodayIsoDate } from './utils/defaults.js';
+import { DEFAULT_LEDGER_DATA, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
 import {
   calculateTransactionSummary,
   computeCustomerLedgers,
@@ -59,6 +59,7 @@ export default function App() {
   // Current Transaction Form State
   const [editingTxId, setEditingTxId] = useState(null);
   const [txDate, setTxDate] = useState(getTodayIsoDate());
+  const [txTime, setTxTime] = useState(getCurrentTimeString());
   const [goldRatePer10g, setGoldRatePer10g] = useState('');
   const [silverRatePerKg, setSilverRatePerKg] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
@@ -265,6 +266,7 @@ export default function App() {
   function resetBillForm(keepCustomer = true) {
     setEditingTxId(null);
     setTxDate(getTodayIsoDate());
+    setTxTime(getCurrentTimeString());
     if (!keepCustomer) setSelectedCustomerId('');
     setItems([]);
     setGoldPayment(createEmptyGoldPayment());
@@ -308,6 +310,7 @@ export default function App() {
   function buildCurrentBillSnapshot() {
     return {
       date: txDate,
+      time: txTime,
       customer: selectedCustomer,
       goldRatePer10g: toNum(goldRatePer10g),
       silverRatePerKg: toNum(silverRatePerKg),
@@ -330,6 +333,7 @@ export default function App() {
         if (tx.id !== editingTxId) return tx;
         const snapshot = {
           date: tx.date,
+          time: tx.time,
           goldRatePer10g: tx.goldRatePer10g,
           silverRatePerKg: tx.silverRatePerKg,
           items: tx.items,
@@ -344,6 +348,7 @@ export default function App() {
           ...tx,
           customerId: selectedCustomerId,
           date: txDate,
+          time: txTime,
           goldRatePer10g: toNum(goldRatePer10g),
           silverRatePerKg: toNum(silverRatePerKg),
           items: cleanedItems,
@@ -363,6 +368,7 @@ export default function App() {
         id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         customerId: selectedCustomerId,
         date: txDate,
+        time: txTime,
         goldRatePer10g: toNum(goldRatePer10g),
         silverRatePerKg: toNum(silverRatePerKg),
         items: cleanedItems,
@@ -399,6 +405,7 @@ export default function App() {
   function handleLoadTransactionForEdit(tx) {
     setEditingTxId(tx.id);
     setTxDate(tx.date || getTodayIsoDate());
+    setTxTime(tx.time || getCurrentTimeString());
     setSelectedCustomerId(tx.customerId || '');
     setGoldRatePer10g(tx.goldRatePer10g ? String(tx.goldRatePer10g) : '');
     setSilverRatePerKg(tx.silverRatePerKg ? String(tx.silverRatePerKg) : '');
@@ -440,12 +447,12 @@ export default function App() {
     if (!summary) return;
     setPrintBillData({
       date: tx.date,
+      time: tx.time,
       customer: cust,
       goldRatePer10g: tx.goldRatePer10g,
       silverRatePerKg: tx.silverRatePerKg,
       items: tx.items || [],
       summary,
-      rupeeBalance: cust?.rupeeBalance ?? 0,
     });
     setPrintModalOpen(true);
   }
@@ -580,14 +587,22 @@ export default function App() {
                 <div className="rate-bar">
                   <div className="rate-box">
                     <div className="rate-label">
-                      <span>Date (Automatic / Editable)</span>
+                      <span>Date &amp; Time (Auto / Editable)</span>
                     </div>
-                    <input
-                      type="date"
-                      className="input input-lg mono"
-                      value={txDate}
-                      onChange={(e) => setTxDate(e.target.value)}
-                    />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.9fr', gap: 8 }}>
+                      <input
+                        type="date"
+                        className="input input-lg mono"
+                        value={txDate}
+                        onChange={(e) => setTxDate(e.target.value)}
+                      />
+                      <input
+                        type="time"
+                        className="input input-lg mono"
+                        value={txTime}
+                        onChange={(e) => setTxTime(e.target.value)}
+                      />
+                    </div>
                   </div>
 
                   <div className="rate-box gold">

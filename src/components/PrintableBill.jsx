@@ -4,6 +4,7 @@ import {
   formatWeight,
   formatCurrency,
   formatDateDisplay,
+  formatTimeDisplay,
   toNum,
 } from '../utils/ledgerMath.js';
 
@@ -12,6 +13,7 @@ export default function PrintableBill({ billData }) {
 
   const {
     date,
+    time,
     customer,
     goldRatePer10g,
     silverRatePerKg,
@@ -50,7 +52,11 @@ export default function PrintableBill({ billData }) {
 
       <div className="print-meta-grid">
         <div>
-          <strong>Date:</strong> <span className="mono">{formatDateDisplay(date)}</span>
+          <strong>Date &amp; Time:</strong>{' '}
+          <span className="mono">
+            {formatDateDisplay(date)}
+            {time ? ` • ${formatTimeDisplay(time)}` : ''}
+          </span>
         </div>
         <div>
           <strong>Customer:</strong> {customer?.name || '—'}

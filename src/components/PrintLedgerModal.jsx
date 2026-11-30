@@ -6,12 +6,13 @@ import {
   formatWeight,
   formatCurrency,
   formatDateDisplay,
+  formatTimeDisplay,
   toNum,
 } from '../utils/ledgerMath.js';
 
 export function buildBillShareText(billData) {
   if (!billData) return '';
-  const { date, customer, goldRatePer10g, silverRatePerKg, items = [], summary } = billData;
+  const { date, time, customer, goldRatePer10g, silverRatePerKg, items = [], summary } = billData;
 
   const showGold = Boolean(summary?.gold?.hasActivity);
   const showSilver = Boolean(summary?.silver?.hasActivity);
@@ -25,7 +26,7 @@ export function buildBillShareText(billData) {
 
   const lines = [
     title,
-    `Date: ${formatDateDisplay(date)}`,
+    `Date & Time: ${formatDateDisplay(date)}${time ? `, ${formatTimeDisplay(time)}` : ''}`,
     `Customer: ${customer?.name || '—'}${customer?.shopName ? ` (${customer.shopName})` : ''}`,
     customer?.mobile ? `Mobile: ${customer.mobile}` : null,
     showGold && toNum(goldRatePer10g) > 0 ? `Gold Rate (24K/10g): ${formatCurrency(goldRatePer10g)}` : null,

@@ -4,6 +4,7 @@ import {
   formatWeight,
   formatCurrency,
   formatDateDisplay,
+  formatTimeDisplay,
   getShortItemsLabel,
   toNum,
 } from '../utils/ledgerMath.js';
@@ -34,6 +35,8 @@ export default function HistoryView({
       .sort((a, b) => {
         const d = (b.date || '').localeCompare(a.date || '');
         if (d !== 0) return d;
+        const t = (b.time || '').localeCompare(a.time || '');
+        if (t !== 0) return t;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       })
       .filter((tx) => {
@@ -161,7 +164,12 @@ export default function HistoryView({
                   return (
                     <tr key={tx.id}>
                       <td className="mono" style={{ whiteSpace: 'nowrap' }}>
-                        {formatDateDisplay(tx.date)}
+                        <div>{formatDateDisplay(tx.date)}</div>
+                        {tx.time ? (
+                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                            {formatTimeDisplay(tx.time)}
+                          </div>
+                        ) : null}
                         {tx.editHistory?.length ? (
                           <div>
                             <button
