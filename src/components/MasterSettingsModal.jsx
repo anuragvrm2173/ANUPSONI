@@ -1075,7 +1075,7 @@ export default function MasterSettingsModal({
                   </span>
                   <span className="metal-pill gold">
                     {storageMode === 'cloud'
-                      ? 'Web Cloud Sync (Redis)'
+                      ? 'Multi-Device Cloud Sync ✓'
                       : storageMode === 'browser'
                       ? 'Phone Storage (IndexedDB)'
                       : 'Local PC File (data/ledger.json)'}
@@ -1083,7 +1083,7 @@ export default function MasterSettingsModal({
                 </div>
                 <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
                   {storageMode === 'cloud'
-                    ? 'Aapka poora ledger Web Cloud Database (Vercel + Redis) par automatic sync ho raha hai — kisi bhi phone ya PC se login karke data access kar sakte hain.'
+                    ? 'Aapka poora ledger Vercel Cloud Storage par automatic sync ho raha hai — kisi bhi phone ya PC se login karke same live data access aur save kar sakte hain.'
                     : storageMode === 'browser'
                     ? 'Data aapke phone ke browser storage (IndexedDB) mein save ho raha hai. Niche buttons se phone Files / WhatsApp / Google Drive mein backup zaroor save karein.'
                     : 'Data local PC par data/ledger.json mein save ho raha hai. Phone ya Drive par backup rakhne ke liye niche buttons use karein.'}

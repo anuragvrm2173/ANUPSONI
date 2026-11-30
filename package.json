@@ -9,10 +9,17 @@
     "start": "node server.js",
     "test": "vitest run"
   },
-  "keywords": ["gold", "silver", "wholesale", "ledger", "jewellery"],
+  "keywords": [
+    "gold",
+    "silver",
+    "wholesale",
+    "ledger",
+    "jewellery"
+  ],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "@vitejs/plugin-react": "^6.3.0",
     "lucide-react": "^1.84.0",
     "react": "^19.3.1",
