@@ -294,7 +294,10 @@ export default function HistoryView({
                       <td className="num mono" style={{ fontSize: '0.8rem' }}>
                         {sum && (sum.labour.hasActivity || sum.labour.remainingRupee !== 0) ? (
                           <>
-                            <div>Lab: {formatCurrency(sum.labour.totalLabour)}</div>
+                            <div>
+                              {sum.dibba?.hasActivity ? '₹ Bill' : 'Lab'}:{' '}
+                              {formatCurrency(sum.labour.totalRupeeBilled ?? sum.labour.totalLabour)}
+                            </div>
                             <div style={{ color: 'var(--success)' }}>Pay: {formatCurrency(sum.labour.cashReceived)}</div>
                             <div style={{ fontWeight: 700, color: 'var(--rupee)' }}>
                               Bal: {formatCurrency(sum.labour.remainingRupee)}

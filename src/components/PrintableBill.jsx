@@ -25,13 +25,18 @@ export default function PrintableBill({ billData }) {
 
   const showGold = Boolean(summary?.gold?.hasActivity);
   const showSilver = Boolean(summary?.silver?.hasActivity);
+  const showDibba = Boolean(summary?.dibba?.hasActivity);
 
   // Filter table rows to only active metals (unless neither has items, e.g. pure payment)
   const visibleItems = items.filter((row) => {
     if (row.metal === 'Gold') return showGold;
     if (row.metal === 'Silver') return showSilver;
+    if (row.metal === 'Dibba') return showDibba;
     return true;
   });
+
+  const showMetalCol = [showGold, showSilver, showDibba].filter(Boolean).length > 1;
+  const isDibbaOnly = !showGold && !showSilver && showDibba;
 
   const goldForms = (summary?.gold?.payment?.forms || []).filter(
     (f) => f.formNo?.trim() || toNum(f.fineGold) > 0
@@ -45,7 +50,8 @@ export default function PrintableBill({ billData }) {
     (summary?.labour?.includePrevBalance && toNum(summary?.labour?.prevRupee) !== 0);
 
   let headerTitle = 'GOLD & SILVER WHOLESALE LEDGER';
-  if (showGold && !showSilver) headerTitle = 'GOLD WHOLESALE LEDGER';
+  if (isDibbaOnly) headerTitle = 'DIBBA / RUPEE WHOLESALE LEDGER';
+  else if (showGold && !showSilver) headerTitle = 'GOLD WHOLESALE LEDGER';
   else if (!showGold && showSilver) headerTitle = 'SILVER WHOLESALE LEDGER';
 
   return (
@@ -86,41 +92,56 @@ export default function PrintableBill({ billData }) {
       <table className="print-table">
         <thead>
           <tr>
-            {showGold && showSilver && <th>Metal</th>}
+            {showMetalCol && <th>Metal</th>}
             <th>Item</th>
-            {showGold && <th>Stamp</th>}
-            <th className="num">Gross</th>
-            <th className="num">Less</th>
-            <th className="num">Net</th>
-            <th className="num">Touch</th>
-            <th className="num">Wastage</th>
-            <th className="num">Labour (₹)</th>
-            <th className="num">Fine (g)</th>
+            {!isDibbaOnly && showGold && <th>Stamp</th>}
+            {!isDibbaOnly && (
+              <>
+                <th className="num">Gross</th>
+                <th className="num">Less</th>
+                <th className="num">Net</th>
+                <th className="num">Touch</th>
+                <th className="num">Wastage</th>
+              </>
+            )}
+            <th className="num">{isDibbaOnly ? 'Cash (₹)' : showDibba ? 'Labour / Cash (₹)' : 'Labour (₹)'}</th>
+            {!isDibbaOnly && <th className="num">Fine (g)</th>}
           </tr>
         </thead>
         <tbody>
           {visibleItems.length === 0 ? (
             <tr>
-              <td colSpan={10} style={{ textAlign: 'center', color: '#64748b' }}>
+              <td colSpan={isDibbaOnly ? 2 : 10} style={{ textAlign: 'center', color: '#64748b' }}>
                 Payment Entry (No New Items)
               </td>
             </tr>
           ) : (
             visibleItems.map((row, idx) => {
               const calc = calculateItemRow(row);
+              if (isDibbaOnly) {
+                return (
+                  <tr key={row.id || idx}>
+                    <td>{row.itemName}</td>
+                    <td className="num" style={{ fontWeight: 700 }}>
+                      {formatCurrency(calc.cashAmountNum)}
+                    </td>
+                  </tr>
+                );
+              }
+              const isDibba = row.metal === 'Dibba';
               return (
                 <tr key={row.id || idx}>
-                  {showGold && showSilver && <td>{row.metal}</td>}
+                  {showMetalCol && <td>{row.metal}</td>}
                   <td>{row.itemName}</td>
                   {showGold && <td>{row.metal === 'Gold' ? row.stamp || '—' : '—'}</td>}
-                  <td className="num">{formatWeight(calc.grossWtNum)}</td>
-                  <td className="num">{formatWeight(calc.lessWtNum)}</td>
-                  <td className="num">{formatWeight(calc.netWt)}</td>
-                  <td className="num">{formatWeight(calc.touchNum)}</td>
-                  <td className="num">{calc.wastageNum}</td>
-                  <td className="num">{formatCurrency(calc.labourNum)}</td>
+                  <td className="num">{isDibba ? '—' : formatWeight(calc.grossWtNum)}</td>
+                  <td className="num">{isDibba ? '—' : formatWeight(calc.lessWtNum)}</td>
+                  <td className="num">{isDibba ? '—' : formatWeight(calc.netWt)}</td>
+                  <td className="num">{isDibba ? '—' : formatWeight(calc.touchNum)}</td>
+                  <td className="num">{isDibba ? '—' : calc.wastageNum}</td>
+                  <td className="num">{formatCurrency(isDibba ? calc.cashAmountNum : calc.labourNum)}</td>
                   <td className="num" style={{ fontWeight: 700 }}>
-                    {formatWeight(calc.fine)}
+                    {isDibba ? '—' : formatWeight(calc.fine)}
                   </td>
                 </tr>
               );
@@ -242,7 +263,7 @@ export default function PrintableBill({ billData }) {
 
       {showLabourBox && (
         <div className="print-summary-box" style={{ marginTop: 10 }}>
-          <h4>Labour &amp; Rupee Account (Alag Hisab)</h4>
+          <h4>{isDibbaOnly ? 'Dibba / Rupee Account' : 'Labour & Rupee Account (Alag Hisab)'}</h4>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
             {summary.labour.includePrevBalance ? (
               <div className="print-kv">
@@ -250,12 +271,20 @@ export default function PrintableBill({ billData }) {
                 <span className="mono">{formatCurrency(summary.labour.appliedPrevRupee)}</span>
               </div>
             ) : null}
+            {(!isDibbaOnly || toNum(summary.labour.totalLabour) > 0) && (
+              <div className="print-kv">
+                <span>Bill Labour Total:</span>
+                <span className="mono">{formatCurrency(summary.labour.totalLabour)}</span>
+              </div>
+            )}
+            {showDibba && (
+              <div className="print-kv">
+                <span>Dibba Total (₹):</span>
+                <span className="mono">{formatCurrency(summary.dibba.totalAmount)}</span>
+              </div>
+            )}
             <div className="print-kv">
-              <span>Bill Labour Total:</span>
-              <span className="mono">{formatCurrency(summary.labour.totalLabour)}</span>
-            </div>
-            <div className="print-kv">
-              <span>Labour Cash Paid:</span>
+              <span>{showDibba ? 'Rupee Cash Paid:' : 'Labour Cash Paid:'}</span>
               <span className="mono">{formatCurrency(summary.labour.cashReceived)}</span>
             </div>
             <div className="print-kv bold" style={{ borderTop: 'none', marginTop: 0, paddingTop: 2 }}>

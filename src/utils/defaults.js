@@ -27,11 +27,25 @@ export const DEFAULT_SILVER_ITEMS = [
   { id: 'silver-other', name: 'Other', touch: 0, labour: 0 },
 ];
 
+export const DEFAULT_DIBBA_ITEMS = [
+  'J Tops Dibba',
+  'Bali Dibba',
+  'Jhumka Dibba',
+  'Chain Dibba',
+  'Ring Dibba',
+  'Haar Box',
+  'Payal Dibba',
+  'Bichhiya Dibba',
+  'Velvet Box',
+  'Other',
+];
+
 export const DEFAULT_LEDGER_DATA = {
   version: 1,
   goldItems: DEFAULT_GOLD_ITEMS,
   goldStamps: DEFAULT_GOLD_STAMPS,
   silverItems: DEFAULT_SILVER_ITEMS,
+  dibbaItems: DEFAULT_DIBBA_ITEMS,
   customers: [],
   transactions: [],
   lastRates: {

@@ -15,6 +15,7 @@ import {
   HardDrive,
 } from 'lucide-react';
 import { shareBackupToPhone, downloadBackupFile } from '../utils/phoneStorage.js';
+import { DEFAULT_DIBBA_ITEMS } from '../utils/defaults.js';
 import {
   saveGoogleClientId,
   listDriveBackups,
@@ -47,6 +48,8 @@ export default function MasterSettingsModal({
   setGoldItems,
   silverItems,
   setSilverItems,
+  dibbaItems = DEFAULT_DIBBA_ITEMS,
+  setDibbaItems,
   fullData,
   onRestoreBackup,
   currentUsername = '',
@@ -110,6 +113,11 @@ export default function MasterSettingsModal({
   const [editingGoldIdx, setEditingGoldIdx] = useState(null);
   const [editingGoldVal, setEditingGoldVal] = useState('');
 
+  // Dibba item add / rename state
+  const [newDibbaItem, setNewDibbaItem] = useState('');
+  const [editingDibbaIdx, setEditingDibbaIdx] = useState(null);
+  const [editingDibbaVal, setEditingDibbaVal] = useState('');
+
   // Silver item add state
   const [newSilverName, setNewSilverName] = useState('');
   const [newSilverTouch, setNewSilverTouch] = useState('');
@@ -151,24 +159,46 @@ export default function MasterSettingsModal({
     setGoldStamps(goldStamps.filter((s) => s.id !== id));
   }
 
+  function addNamedItem(rawVal, list, setList, clearInput) {
+    const val = rawVal.trim();
+    if (!val || !setList || list.some((item) => item.toLowerCase() === val.toLowerCase())) return;
+    setList([...list, val]);
+    clearInput('');
+  }
+
+  function renameNamedItem(idx, rawVal, list, setList, clearIdx, clearVal) {
+    const trimmed = rawVal.trim();
+    if (!trimmed || !setList) return;
+    setList(list.map((item, i) => (i === idx ? trimmed : item)));
+    clearIdx(null);
+    clearVal('');
+  }
+
   function handleAddGoldItem(e) {
     e.preventDefault();
-    const val = newGoldItem.trim();
-    if (!val || goldItems.some((item) => item.toLowerCase() === val.toLowerCase())) return;
-    setGoldItems([...goldItems, val]);
-    setNewGoldItem('');
+    addNamedItem(newGoldItem, goldItems, setGoldItems, setNewGoldItem);
   }
 
   function saveRenameGoldItem(idx) {
-    const trimmed = editingGoldVal.trim();
-    if (!trimmed) return;
-    setGoldItems(goldItems.map((item, i) => (i === idx ? trimmed : item)));
-    setEditingGoldIdx(null);
-    setEditingGoldVal('');
+    renameNamedItem(idx, editingGoldVal, goldItems, setGoldItems, setEditingGoldIdx, setEditingGoldVal);
   }
 
   function removeGoldItem(idx) {
     setGoldItems(goldItems.filter((_, i) => i !== idx));
+  }
+
+  function handleAddDibbaItem(e) {
+    e.preventDefault();
+    addNamedItem(newDibbaItem, dibbaItems, setDibbaItems, setNewDibbaItem);
+  }
+
+  function saveRenameDibbaItem(idx) {
+    renameNamedItem(idx, editingDibbaVal, dibbaItems, setDibbaItems, setEditingDibbaIdx, setEditingDibbaVal);
+  }
+
+  function removeDibbaItem(idx) {
+    if (!setDibbaItems) return;
+    setDibbaItems(dibbaItems.filter((_, i) => i !== idx));
   }
 
   function handleAddSilverItem(e) {
@@ -482,6 +512,13 @@ export default function MasterSettingsModal({
               onClick={() => setActiveTab('goldItems')}
             >
               Gold Items List
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${activeTab === 'dibbaItems' ? 'btn-primary' : ''}`}
+              onClick={() => setActiveTab('dibbaItems')}
+            >
+              Dibba Items List
             </button>
             <button
               type="button"
@@ -1011,87 +1048,107 @@ export default function MasterSettingsModal({
             </div>
           )}
 
-          {activeTab === 'goldItems' && (
-            <div>
-              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 0 }}>
-                Gold Items list editable hai — naye item add, rename, ya remove kar sakte hain.
-              </p>
-              <form onSubmit={handleAddGoldItem} style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                <input
-                  className="input input-sm"
-                  value={newGoldItem}
-                  onChange={(e) => setNewGoldItem(e.target.value)}
-                  placeholder="New Gold Item name (e.g. Nath, Pendant)..."
-                />
-                <button type="submit" className="btn btn-gold btn-sm">
-                  <Plus size={14} /> Add Item
-                </button>
-              </form>
+          {(activeTab === 'goldItems' || activeTab === 'dibbaItems') && (() => {
+            const isGold = activeTab === 'goldItems';
+            const list = isGold ? goldItems : dibbaItems;
+            const newVal = isGold ? newGoldItem : newDibbaItem;
+            const setNewVal = isGold ? setNewGoldItem : setNewDibbaItem;
+            const editIdx = isGold ? editingGoldIdx : editingDibbaIdx;
+            const setEditIdx = isGold ? setEditingGoldIdx : setEditingDibbaIdx;
+            const editVal = isGold ? editingGoldVal : editingDibbaVal;
+            const setEditVal = isGold ? setEditingGoldVal : setEditingDibbaVal;
+            const onAdd = isGold ? handleAddGoldItem : handleAddDibbaItem;
+            const onRename = isGold ? saveRenameGoldItem : saveRenameDibbaItem;
+            const onRemove = isGold ? removeGoldItem : removeDibbaItem;
 
-              <div className="table-wrap">
-                <table className="ledger-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 50 }}>#</th>
-                      <th>Gold Item Name</th>
-                      <th style={{ width: 120 }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {goldItems.map((item, idx) => (
-                      <tr key={`${item}-${idx}`}>
-                        <td>{idx + 1}</td>
-                        <td>
-                          {editingGoldIdx === idx ? (
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <input
-                                className="input input-sm"
-                                value={editingGoldVal}
-                                onChange={(e) => setEditingGoldVal(e.target.value)}
-                                autoFocus
-                              />
+            return (
+              <div>
+                <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 0 }}>
+                  {isGold
+                    ? 'Gold Items list editable hai — naye item add, rename, ya remove kar sakte hain.'
+                    : 'Dibba Items list editable hai (Sirf Item Name + Cash ₹ wale items) — naye item add, rename, ya remove kar sakte hain.'}
+                </p>
+                <form onSubmit={onAdd} style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                  <input
+                    className="input input-sm"
+                    value={newVal}
+                    onChange={(e) => setNewVal(e.target.value)}
+                    placeholder={
+                      isGold
+                        ? 'New Gold Item name (e.g. Nath, Pendant)...'
+                        : 'New Dibba Item name (e.g. Velvet Dibba, Fancy Box)...'
+                    }
+                  />
+                  <button type="submit" className={`btn ${isGold ? 'btn-gold' : 'btn-primary'} btn-sm`}>
+                    <Plus size={14} /> Add Item
+                  </button>
+                </form>
+
+                <div className="table-wrap">
+                  <table className="ledger-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 50 }}>#</th>
+                        <th>{isGold ? 'Gold Item Name' : 'Dibba Item Name'}</th>
+                        <th style={{ width: 120 }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map((item, idx) => (
+                        <tr key={`${item}-${idx}`}>
+                          <td>{idx + 1}</td>
+                          <td>
+                            {editIdx === idx ? (
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <input
+                                  className="input input-sm"
+                                  value={editVal}
+                                  onChange={(e) => setEditVal(e.target.value)}
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => onRename(idx)}
+                                >
+                                  <Check size={14} />
+                                </button>
+                              </div>
+                            ) : (
+                              <strong>{item}</strong>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 4 }}>
                               <button
                                 type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() => saveRenameGoldItem(idx)}
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setEditIdx(idx);
+                                  setEditVal(item);
+                                }}
+                                title="Rename"
                               >
-                                <Check size={14} />
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger-ghost"
+                                onClick={() => onRemove(idx)}
+                                title="Remove"
+                              >
+                                <Trash2 size={14} />
                               </button>
                             </div>
-                          ) : (
-                            <strong>{item}</strong>
-                          )}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => {
-                                setEditingGoldIdx(idx);
-                                setEditingGoldVal(item);
-                              }}
-                              title="Rename"
-                            >
-                              <Pencil size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger-ghost"
-                              onClick={() => removeGoldItem(idx)}
-                              title="Remove"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeTab === 'silverItems' && (
             <div>

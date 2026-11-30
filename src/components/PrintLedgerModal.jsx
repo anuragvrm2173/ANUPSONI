@@ -19,12 +19,14 @@ export function buildBillShareText(billData) {
 
   const showGold = Boolean(summary?.gold?.hasActivity);
   const showSilver = Boolean(summary?.silver?.hasActivity);
+  const showDibba = Boolean(summary?.dibba?.hasActivity);
   const showLabour =
     Boolean(summary?.labour?.hasActivity) ||
     (summary?.labour?.includePrevBalance && toNum(summary?.labour?.prevRupee) !== 0);
 
   let title = '*GOLD & SILVER WHOLESALE LEDGER*';
-  if (showGold && !showSilver) title = '*GOLD WHOLESALE LEDGER*';
+  if (!showGold && !showSilver && showDibba) title = '*DIBBA / RUPEE WHOLESALE LEDGER*';
+  else if (showGold && !showSilver) title = '*GOLD WHOLESALE LEDGER*';
   else if (!showGold && showSilver) title = '*SILVER WHOLESALE LEDGER*';
 
   const lines = [
@@ -41,6 +43,7 @@ export function buildBillShareText(billData) {
   const visibleItems = items.filter((row) => {
     if (row.metal === 'Gold') return showGold;
     if (row.metal === 'Silver') return showSilver;
+    if (row.metal === 'Dibba') return showDibba;
     return true;
   });
 
@@ -48,6 +51,10 @@ export function buildBillShareText(billData) {
     lines.push('*Items:*');
     visibleItems.forEach((row, idx) => {
       const c = calculateItemRow(row);
+      if (row.metal === 'Dibba') {
+        lines.push(`${idx + 1}. Dibba - ${row.itemName} | Cash: ${formatCurrency(c.cashAmountNum)}`);
+        return;
+      }
       const stampPart = row.metal === 'Gold' && row.stamp ? ` [${row.stamp}]` : '';
       lines.push(
         `${idx + 1}. ${row.metal} - ${row.itemName}${stampPart} | Net: ${formatWeight(c.netWt)}g | T:${formatWeight(
@@ -100,15 +107,21 @@ export function buildBillShareText(billData) {
     lines.push(`${singleMetal ? 'Labour' : 'Silver Labour'} = ${formatCurrency(summary.silver.labourTotal)}`);
   }
 
-  if (showLabour && (!singleMetal || hasSeparateRupeeDetail)) {
+  if (showLabour && (!singleMetal || showDibba || hasSeparateRupeeDetail)) {
     lines.push('');
     const prevPart = summary.labour.includePrevBalance
       ? `Old ${formatCurrency(summary.labour.appliedPrevRupee)} | `
       : '';
+    const isDibbaOnly = !showGold && !showSilver && showDibba;
+    const rupeeHeading = isDibbaOnly ? '*Dibba / Rupee Account:*' : '*Rupee / Labour Account:*';
+    const billPart =
+      showDibba && toNum(summary.labour.totalLabour) > 0
+        ? `Labour ${formatCurrency(summary.labour.totalLabour)} + Dibba ${formatCurrency(summary.dibba.totalAmount)}`
+        : showDibba
+        ? `Dibba ${formatCurrency(summary.dibba.totalAmount)}`
+        : `Bill ${formatCurrency(summary.labour.totalLabour)}`;
     lines.push(
-      `*Rupee / Labour Account:* ${prevPart}Bill ${formatCurrency(summary.labour.totalLabour)} | Paid ${formatCurrency(
-        summary.labour.cashReceived
-      )}`
+      `${rupeeHeading} ${prevPart}${billPart} | Paid ${formatCurrency(summary.labour.cashReceived)}`
     );
     lines.push(
       summary.labour.hasCredit

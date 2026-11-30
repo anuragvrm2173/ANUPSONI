@@ -114,6 +114,12 @@ export default function DashboardView({
               <span>Total Labour Billed</span>
               <strong className="mono">{formatCurrency(daySummary.totalLabourBilled)}</strong>
             </div>
+            {(daySummary.totalDibbaBilled || 0) > 0 && (
+              <div className="summary-kv">
+                <span>Dibba Cash Billed</span>
+                <strong className="mono">{formatCurrency(daySummary.totalDibbaBilled)}</strong>
+              </div>
+            )}
             <div className="summary-kv">
               <span>Labour Cash Paid</span>
               <strong className="mono">{formatCurrency(daySummary.labourCashReceived)}</strong>

@@ -107,9 +107,24 @@ export function formatShortDate(isoDate) {
 }
 
 /**
- * Computes Net Weight, Fine Weight, and Labour for a single Gold or Silver item row.
+ * Computes Net Weight, Fine Weight, and Labour/Cash for a Gold, Silver, or Dibba item row.
  */
 export function calculateItemRow(row) {
+  if (row.metal === 'Dibba') {
+    const cashAmount = toNum(row.cashAmount ?? row.labour);
+    return {
+      ...row,
+      grossWtNum: 0,
+      lessWtNum: 0,
+      netWt: 0,
+      touchNum: 0,
+      wastageNum: 0,
+      labourNum: 0,
+      cashAmountNum: cashAmount,
+      fine: 0,
+    };
+  }
+
   const grossWt = toNum(row.grossWt);
   const lessWt = toNum(row.lessWt);
   const netWt = grossWt - lessWt;
@@ -126,6 +141,7 @@ export function calculateItemRow(row) {
     touchNum: touch,
     wastageNum: wastage,
     labourNum: labour,
+    cashAmountNum: 0,
     fine,
   };
 }
@@ -207,11 +223,13 @@ export function calculateTransactionSummary({
   const computedItems = items.map(calculateItemRow);
   const goldItems = computedItems.filter((item) => item.metal === 'Gold');
   const silverItems = computedItems.filter((item) => item.metal === 'Silver');
+  const dibbaItems = computedItems.filter((item) => item.metal === 'Dibba');
 
   const goldFineTotal = goldItems.reduce((sum, item) => sum + item.fine, 0);
   const goldLabourTotal = goldItems.reduce((sum, item) => sum + item.labourNum, 0);
   const silverFineTotal = silverItems.reduce((sum, item) => sum + item.fine, 0);
   const silverLabourTotal = silverItems.reduce((sum, item) => sum + item.labourNum, 0);
+  const dibbaTotal = dibbaItems.reduce((sum, item) => sum + item.cashAmountNum, 0);
 
   const goldPay = calculateGoldPayment(goldPayment, goldRatePer10g);
   const silverPay = calculateSilverPayment(silverPayment, silverRatePerKg);
@@ -223,6 +241,7 @@ export function calculateTransactionSummary({
     (f) => (f.formNo || '').trim() !== '' || f.silverWeightNum > 0
   );
   const hasSilverActivity = silverItems.length > 0 || hasSilverForm || silverPay.cashReceived > 0;
+  const hasDibbaActivity = dibbaItems.length > 0;
 
   const prevGold = toNum(prevGoldFine);
   const prevSilver = toNum(prevSilverFine);
@@ -237,15 +256,16 @@ export function calculateTransactionSummary({
   const silverRemainingFine = silverGrossDue - silverPay.totalPaymentFine;
   const silverNetChange = silverFineTotal - silverPay.totalPaymentFine;
 
-  // Separate Labour / Rupee account
+  // Separate Labour + Dibba / Rupee account
   const totalLabour = goldLabourTotal + silverLabourTotal;
+  const totalRupeeBilled = totalLabour + dibbaTotal;
   const prevRupee = toNum(prevRupeeDue);
   const appliedPrevRupee = includePrevRupee ? prevRupee : 0;
   const labourCashReceived = toNum(labourPayment?.cashReceived);
-  const labourGrossDue = appliedPrevRupee + totalLabour;
+  const labourGrossDue = appliedPrevRupee + totalRupeeBilled;
   const remainingRupee = labourGrossDue - labourCashReceived;
-  const labourNetChange = totalLabour - labourCashReceived;
-  const hasLabourActivity = totalLabour > 0 || labourCashReceived > 0;
+  const labourNetChange = totalRupeeBilled - labourCashReceived;
+  const hasLabourActivity = totalRupeeBilled > 0 || labourCashReceived > 0 || hasDibbaActivity;
 
   return {
     computedItems,
@@ -277,11 +297,18 @@ export function calculateTransactionSummary({
       netChange: silverNetChange,
       hasCredit: roundHalfUp(silverRemainingFine, 3) < 0,
     },
+    dibba: {
+      hasActivity: hasDibbaActivity,
+      itemCount: dibbaItems.length,
+      totalAmount: dibbaTotal,
+    },
     labour: {
       hasActivity: hasLabourActivity,
       goldLabourTotal,
       silverLabourTotal,
       totalLabour,
+      dibbaTotal,
+      totalRupeeBilled,
       prevRupee,
       appliedPrevRupee,
       includePrevBalance: includePrevRupee,
@@ -414,6 +441,7 @@ export function computeDateSummary(transactions = [], targetDate = '') {
     silverCashConvertedFine: 0,
     silverTotalFineReceived: 0,
     totalLabourBilled: 0,
+    totalDibbaBilled: 0,
     labourCashReceived: 0,
     totalCashReceived: 0,
   };
@@ -441,6 +469,7 @@ export function computeDateSummary(transactions = [], targetDate = '') {
     acc.silverTotalFineReceived += s.silver.payment.totalPaymentFine;
 
     acc.totalLabourBilled += s.labour.totalLabour;
+    acc.totalDibbaBilled += s.dibba.totalAmount;
     acc.labourCashReceived += s.labour.cashReceived;
   }
 

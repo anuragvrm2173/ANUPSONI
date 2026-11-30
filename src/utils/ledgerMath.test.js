@@ -287,4 +287,23 @@ describe('Mixed Gold & Silver bill + Labour cash + Previous balance toggles', ()
     expect(formatWeight(stmt.closingBalance.gold)).toBe('10.144');
     expect(stmt.closingBalance.rupee).toBe(1000);
   });
+
+  it('handles Dibba items as Item + Cash (Rupees) inside Rupee account without affecting metal fine', () => {
+    const summary = calculateTransactionSummary({
+      items: [
+        { metal: 'Gold', itemName: 'J Tops', stamp: 'RR', grossWt: 2, lessWt: 1, touch: 91.6, wastage: 10, labour: 100 },
+        { metal: 'Dibba', itemName: 'Haar Box', cashAmount: 250 },
+      ],
+      prevRupeeDue: 500,
+      labourPayment: { cashReceived: 200 },
+    });
+
+    expect(summary.dibba.hasActivity).toBe(true);
+    expect(summary.dibba.totalAmount).toBe(250);
+    expect(summary.labour.totalLabour).toBe(100);
+    expect(summary.labour.totalRupeeBilled).toBe(350);
+    // 500 + 100 + 250 - 200 = 650
+    expect(summary.labour.remainingRupee).toBe(650);
+    expect(formatWeight(summary.gold.fineTotal)).toBe('1.016');
+  });
 });

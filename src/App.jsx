@@ -17,7 +17,7 @@ import {
   TrendingUp,
   Smartphone,
 } from 'lucide-react';
-import { DEFAULT_LEDGER_DATA, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
+import { DEFAULT_LEDGER_DATA, DEFAULT_DIBBA_ITEMS, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
 import {
   calculateTransactionSummary,
   computeCustomerLedgers,
@@ -1291,6 +1291,7 @@ export default function App() {
                 goldItems={ledgerData.goldItems}
                 goldStamps={ledgerData.goldStamps}
                 silverItems={ledgerData.silverItems}
+                dibbaItems={ledgerData.dibbaItems || DEFAULT_DIBBA_ITEMS}
                 selectedCustomer={selectedCustomer}
               />
 
@@ -1443,6 +1444,8 @@ export default function App() {
           setGoldItems={(gItems) => updateLedgerField({ goldItems: gItems })}
           silverItems={ledgerData.silverItems}
           setSilverItems={(sItems) => updateLedgerField({ silverItems: sItems })}
+          dibbaItems={ledgerData.dibbaItems || DEFAULT_DIBBA_ITEMS}
+          setDibbaItems={(dItems) => updateLedgerField({ dibbaItems: dItems })}
           fullData={ledgerData}
           onRestoreBackup={(restored) => {
             setLedgerData({ ...DEFAULT_LEDGER_DATA, ...restored });

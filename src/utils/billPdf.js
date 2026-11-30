@@ -52,12 +52,17 @@ export function generateBillPdfDoc(billData) {
 
   const showGold = Boolean(summary?.gold?.hasActivity);
   const showSilver = Boolean(summary?.silver?.hasActivity);
+  const showDibba = Boolean(summary?.dibba?.hasActivity);
   const showLabourBox =
     Boolean(summary?.labour?.hasActivity) ||
     (summary?.labour?.includePrevBalance && toNum(summary?.labour?.prevRupee) !== 0);
 
+  const showMetalCol = [showGold, showSilver, showDibba].filter(Boolean).length > 1;
+  const isDibbaOnly = !showGold && !showSilver && showDibba;
+
   let headerTitle = 'GOLD & SILVER WHOLESALE LEDGER';
-  if (showGold && !showSilver) headerTitle = 'GOLD WHOLESALE LEDGER';
+  if (isDibbaOnly) headerTitle = 'DIBBA / RUPEE WHOLESALE LEDGER';
+  else if (showGold && !showSilver) headerTitle = 'GOLD WHOLESALE LEDGER';
   else if (!showGold && showSilver) headerTitle = 'SILVER WHOLESALE LEDGER';
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -110,37 +115,46 @@ export function generateBillPdfDoc(billData) {
   const visibleItems = items.filter((row) => {
     if (row.metal === 'Gold') return showGold;
     if (row.metal === 'Silver') return showSilver;
+    if (row.metal === 'Dibba') return showDibba;
     return true;
   });
 
   const headCols = [];
-  if (showGold && showSilver) headCols.push('Metal');
-  headCols.push('Item');
-  if (showGold) headCols.push('Stamp');
-  headCols.push('Gross', 'Less', 'Net', 'Touch', 'Wastage', 'Labour (Rs.)', 'Fine (g)');
+  if (isDibbaOnly) {
+    headCols.push('Item', 'Cash (Rs.)');
+  } else {
+    if (showMetalCol) headCols.push('Metal');
+    headCols.push('Item');
+    if (showGold) headCols.push('Stamp');
+    headCols.push('Gross', 'Less', 'Net', 'Touch', 'Wastage', showDibba ? 'Labour / Cash (Rs.)' : 'Labour (Rs.)', 'Fine (g)');
+  }
 
   const bodyRows =
     visibleItems.length === 0
       ? [[{ content: 'Payment Entry (No New Items)', colSpan: headCols.length, styles: { halign: 'center' } }]]
       : visibleItems.map((row) => {
           const c = calculateItemRow(row);
+          if (isDibbaOnly) {
+            return [row.itemName || '—', formatPdfCurrency(c.cashAmountNum)];
+          }
+          const isDibba = row.metal === 'Dibba';
           const cols = [];
-          if (showGold && showSilver) cols.push(row.metal);
+          if (showMetalCol) cols.push(row.metal);
           cols.push(row.itemName || '—');
           if (showGold) cols.push(row.metal === 'Gold' ? row.stamp || '—' : '—');
           cols.push(
-            formatWeight(c.grossWtNum),
-            formatWeight(c.lessWtNum),
-            formatWeight(c.netWt),
-            formatWeight(c.touchNum),
-            String(c.wastageNum),
-            formatPdfCurrency(c.labourNum),
-            formatWeight(c.fine)
+            isDibba ? '—' : formatWeight(c.grossWtNum),
+            isDibba ? '—' : formatWeight(c.lessWtNum),
+            isDibba ? '—' : formatWeight(c.netWt),
+            isDibba ? '—' : formatWeight(c.touchNum),
+            isDibba ? '—' : String(c.wastageNum),
+            formatPdfCurrency(isDibba ? c.cashAmountNum : c.labourNum),
+            isDibba ? '—' : formatWeight(c.fine)
           );
           return cols;
         });
 
-  const numericStartIdx = (showGold && showSilver ? 1 : 0) + 1 + (showGold ? 1 : 0);
+  const numericStartIdx = isDibbaOnly ? 1 : (showMetalCol ? 1 : 0) + 1 + (showGold ? 1 : 0);
   const columnStyles = {};
   for (let i = numericStartIdx; i < headCols.length; i++) {
     columnStyles[i] = { halign: 'right' };
@@ -275,15 +289,26 @@ export function generateBillPdfDoc(billData) {
       ...(summary.labour.includePrevBalance
         ? [{ label: 'Old Rupee Balance:', value: formatPdfCurrency(summary.labour.appliedPrevRupee) }]
         : []),
-      { label: 'Bill Labour Total:', value: formatPdfCurrency(summary.labour.totalLabour) },
-      { label: 'Labour Cash Paid:', value: formatPdfCurrency(summary.labour.cashReceived) },
+      ...(!isDibbaOnly || toNum(summary.labour.totalLabour) > 0
+        ? [{ label: 'Bill Labour Total:', value: formatPdfCurrency(summary.labour.totalLabour) }]
+        : []),
+      ...(showDibba
+        ? [{ label: 'Dibba Total (Rs.):', value: formatPdfCurrency(summary.dibba.totalAmount) }]
+        : []),
+      { label: showDibba ? 'Rupee Cash Paid:' : 'Labour Cash Paid:', value: formatPdfCurrency(summary.labour.cashReceived) },
       {
         label: `Rupee Baaki${summary.labour.includePrevBalance ? '' : ' (This Bill)'}:`,
         value: formatPdfRupeeBalance(summary.labour.remainingRupee),
         bold: true,
       },
     ];
-    drawSummaryBox(margin, labourY, contentWidth, 'LABOUR & RUPEE ACCOUNT', labourRows);
+    drawSummaryBox(
+      margin,
+      labourY,
+      contentWidth,
+      isDibbaOnly ? 'DIBBA / RUPEE ACCOUNT' : 'LABOUR & RUPEE ACCOUNT',
+      labourRows
+    );
   }
 
   return doc;
@@ -398,7 +423,7 @@ export function generateStatementPdfDoc(statement) {
             s.silver.fineTotal ? formatWeight(s.silver.fineTotal) : '—',
             s.silver.payment.totalPaymentFine ? formatWeight(s.silver.payment.totalPaymentFine) : '—',
             formatWeightBalance(r.afterSilver),
-            `${s.labour.totalLabour ? formatPdfCurrency(s.labour.totalLabour) : 'Rs. 0'} / ${
+            `${formatPdfCurrency(s.labour.totalRupeeBilled ?? s.labour.totalLabour)} / ${
               s.labour.cashReceived ? formatPdfCurrency(s.labour.cashReceived) : 'Rs. 0'
             }`,
             formatPdfRupeeBalance(r.afterRupee),

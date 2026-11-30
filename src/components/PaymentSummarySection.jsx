@@ -418,9 +418,15 @@ export default function PaymentSummarySection({
                 {formatCurrency(summary.labour.goldLabourTotal)} + {formatCurrency(summary.labour.silverLabourTotal)}
               </strong>
             </div>
+            {(summary.dibba?.totalAmount || 0) > 0 && (
+              <div className="summary-kv">
+                <span>Dibba Total (₹)</span>
+                <strong className="mono">{formatCurrency(summary.dibba.totalAmount)}</strong>
+              </div>
+            )}
             <div className="summary-kv">
-              <span>Current Bill Labour Total</span>
-              <strong className="mono">{formatCurrency(summary.labour.totalLabour)}</strong>
+              <span>{(summary.dibba?.totalAmount || 0) > 0 ? 'Current Bill Rupee Total (Labour + Dibba)' : 'Current Bill Labour Total'}</span>
+              <strong className="mono">{formatCurrency(summary.labour.totalRupeeBilled ?? summary.labour.totalLabour)}</strong>
             </div>
             <div className="summary-kv" style={{ borderBottom: 'none', paddingBottom: 0 }}>
               <span>Old Rupee Balance</span>
