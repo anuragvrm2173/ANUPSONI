@@ -336,6 +336,16 @@ body {
   background: #334155;
 }
 
+.btn-whatsapp {
+  background: #15803d;
+  color: #ffffff;
+  border-color: #166534;
+}
+
+.btn-whatsapp:hover {
+  background: #166534;
+}
+
 .btn-danger-ghost {
   background: transparent;
   color: var(--danger);

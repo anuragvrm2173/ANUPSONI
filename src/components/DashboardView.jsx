@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { FileUp, FileText, TrendingUp, Wallet, Coins } from 'lucide-react';
+import { FileUp, FileText, TrendingUp, Wallet, Coins, MessageCircle } from 'lucide-react';
 import { getTodayIsoDate } from '../utils/defaults.js';
 import {
   computeDateSummary,
@@ -12,6 +12,7 @@ import {
   formatDateDisplay,
 } from '../utils/ledgerMath.js';
 import { shareStatementPdfDirectly } from '../utils/billPdf.js';
+import { openWhatsAppReminder } from '../utils/whatsappReminder.js';
 
 export default function DashboardView({
   customers,
@@ -203,7 +204,7 @@ export default function DashboardView({
                     <th className="num">Gold Baaki</th>
                     <th className="num">Silver Baaki</th>
                     <th className="num">Rupee Baaki</th>
-                    <th style={{ width: 190 }}>Quick Actions</th>
+                    <th style={{ width: 280 }}>Quick Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -225,14 +226,22 @@ export default function DashboardView({
                         {formatRupeeBalance(rupeeDue)}
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-whatsapp"
+                            onClick={() => openWhatsAppReminder({ customer, goldDue, silverDue, rupeeDue })}
+                            title="1-Tap WhatsApp Baaki Reminder"
+                          >
+                            <MessageCircle size={13} /> Reminder
+                          </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-gold"
                             onClick={() => handleShareCustomerStatement(customer)}
                             title="Share Customer Khata Statement PDF"
                           >
-                            <FileUp size={13} /> Khata PDF
+                            <FileUp size={13} /> Khata
                           </button>
                           <button
                             type="button"
@@ -259,7 +268,15 @@ export default function DashboardView({
                         {customer.shopName || '—'} {customer.mobile ? `• ${customer.mobile}` : ''}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-whatsapp"
+                        onClick={() => openWhatsAppReminder({ customer, goldDue, silverDue, rupeeDue })}
+                        title="WhatsApp Reminder"
+                      >
+                        <MessageCircle size={13} /> Remind
+                      </button>
                       <button
                         type="button"
                         className="btn btn-sm btn-gold"

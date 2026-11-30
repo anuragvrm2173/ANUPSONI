@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Printer, Pencil, Trash2, Search, History, X, FileUp } from 'lucide-react';
+import { Printer, Pencil, Trash2, Search, History, X, FileUp, MessageCircle } from 'lucide-react';
 import {
   formatWeight,
   formatWeightBalance,
@@ -9,9 +9,11 @@ import {
   formatTimeDisplay,
   getShortItemsLabel,
   computeCustomerStatement,
+  getCustomerOpeningRupee,
   toNum,
 } from '../utils/ledgerMath.js';
 import { shareStatementPdfDirectly } from '../utils/billPdf.js';
+import { openWhatsAppReminder } from '../utils/whatsappReminder.js';
 
 export default function HistoryView({
   customers,
@@ -134,13 +136,29 @@ export default function HistoryView({
                 title="To Date"
               />
               {activeCustomer && (
-                <button
-                  type="button"
-                  className="btn btn-gold btn-sm"
-                  onClick={() => handleShareStatement(activeCustomer, true)}
-                >
-                  <FileUp size={14} /> Khata Statement PDF
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-whatsapp btn-sm"
+                    onClick={() =>
+                      openWhatsAppReminder({
+                        customer: activeCustomer,
+                        goldDue: activeBalance?.goldFineDue ?? activeCustomer.openingGoldFine ?? 0,
+                        silverDue: activeBalance?.silverFineDue ?? activeCustomer.openingSilverFine ?? 0,
+                        rupeeDue: activeBalance?.rupeeBalance ?? getCustomerOpeningRupee(activeCustomer),
+                      })
+                    }
+                  >
+                    <MessageCircle size={14} /> WhatsApp Reminder
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-sm"
+                    onClick={() => handleShareStatement(activeCustomer, true)}
+                  >
+                    <FileUp size={14} /> Khata Statement PDF
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -402,12 +420,15 @@ export default function HistoryView({
                   <th className="num">Gold Fine Due</th>
                   <th className="num">Silver Fine Due</th>
                   <th className="num">Rupee Balance</th>
-                  <th style={{ width: 90 }}>Action</th>
+                  <th style={{ width: 230 }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {customers.map((c) => {
                   const bal = customerBalances[c.id];
+                  const goldDue = bal?.goldFineDue ?? c.openingGoldFine ?? 0;
+                  const silverDue = bal?.silverFineDue ?? c.openingSilverFine ?? 0;
+                  const rupeeDue = bal?.rupeeBalance ?? getCustomerOpeningRupee(c);
                   return (
                     <tr key={c.id}>
                       <td>
@@ -420,16 +441,24 @@ export default function HistoryView({
                         {c.defaultGoldWastage ?? 0}% / {c.defaultSilverWastage ?? 0}%
                       </td>
                       <td className="num mono" style={{ fontWeight: 700, color: 'var(--gold)' }}>
-                        {formatWeight(bal?.goldFineDue ?? c.openingGoldFine ?? 0)} g
+                        {formatWeightBalance(goldDue)}
                       </td>
                       <td className="num mono" style={{ fontWeight: 700, color: 'var(--silver)' }}>
-                        {formatWeight(bal?.silverFineDue ?? c.openingSilverFine ?? 0)} g
+                        {formatWeightBalance(silverDue)}
                       </td>
                       <td className="num mono" style={{ fontWeight: 700, color: 'var(--rupee)' }}>
-                        {formatCurrency(bal?.rupeeBalance ?? c.rupeeBalance ?? 0)}
+                        {formatRupeeBalance(rupeeDue)}
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-whatsapp"
+                            onClick={() => openWhatsAppReminder({ customer: c, goldDue, silverDue, rupeeDue })}
+                            title="1-Tap WhatsApp Baaki Reminder"
+                          >
+                            <MessageCircle size={13} /> Remind
+                          </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-gold"
@@ -453,6 +482,9 @@ export default function HistoryView({
           <div className="mobile-cards-list mobile-only">
             {customers.map((c) => {
               const bal = customerBalances[c.id];
+              const goldDue = bal?.goldFineDue ?? c.openingGoldFine ?? 0;
+              const silverDue = bal?.silverFineDue ?? c.openingSilverFine ?? 0;
+              const rupeeDue = bal?.rupeeBalance ?? getCustomerOpeningRupee(c);
               return (
                 <div key={c.id} className="mobile-item-card">
                   <div className="mobile-item-head">
@@ -462,7 +494,14 @@ export default function HistoryView({
                         {c.shopName || '—'} {c.mobile ? `• ${c.mobile}` : ''}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 4 }}>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-whatsapp"
+                        onClick={() => openWhatsAppReminder({ customer: c, goldDue, silverDue, rupeeDue })}
+                      >
+                        <MessageCircle size={13} /> Remind
+                      </button>
                       <button type="button" className="btn btn-sm btn-gold" onClick={() => handleShareStatement(c, false)}>
                         <FileUp size={13} /> Khata
                       </button>

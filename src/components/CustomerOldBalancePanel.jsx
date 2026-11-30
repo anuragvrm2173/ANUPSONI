@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, Pencil, History } from 'lucide-react';
+import { Eye, Pencil, History, MessageCircle } from 'lucide-react';
 import {
   formatWeight,
   formatCurrency,
@@ -7,6 +7,7 @@ import {
   getShortItemsLabel,
   roundHalfUp,
 } from '../utils/ledgerMath.js';
+import { openWhatsAppReminder } from '../utils/whatsappReminder.js';
 
 export default function CustomerOldBalancePanel({
   customer,
@@ -44,7 +45,15 @@ export default function CustomerOldBalancePanel({
             </span>
           ) : null}
         </h3>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-whatsapp"
+            onClick={() => openWhatsAppReminder({ customer, goldDue, silverDue, rupeeDue })}
+            title="Send Baaki Reminder on WhatsApp"
+          >
+            <MessageCircle size={13} /> Reminder
+          </button>
           <button type="button" className="btn btn-sm" onClick={onEditCustomer} title="Edit customer / Rupee balance">
             <Pencil size={13} /> Edit Account
           </button>
