@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { X, Plus, Trash2, Download, Upload, Check, Pencil, Search } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Plus, Trash2, Download, Upload, Check, Pencil, Search, KeyRound, Share2, Cloud } from 'lucide-react';
+import { shareBackupToPhone, downloadBackupFile } from '../utils/phoneStorage.js';
 
 export default function MasterSettingsModal({
   isOpen,
   onClose,
+  initialTab = 'customers',
+  storageMode = 'local',
+  lastBackupAt = '',
+  onBackupCompleted,
   customers = [],
   setCustomers,
   transactions = [],
@@ -15,8 +20,32 @@ export default function MasterSettingsModal({
   setSilverItems,
   fullData,
   onRestoreBackup,
+  currentUsername = '',
+  onCredentialsUpdated,
 }) {
-  const [activeTab, setActiveTab] = useState('customers');
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  // Security / Login credentials state
+  const [authCurrentOrMaster, setAuthCurrentOrMaster] = useState('');
+  const [authNewUsername, setAuthNewUsername] = useState(currentUsername);
+  const [authNewPassword, setAuthNewPassword] = useState('');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
+  const [authMsg, setAuthMsg] = useState('');
+  const [authErr, setAuthErr] = useState('');
+  const [authSaving, setAuthSaving] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab || 'customers');
+      setAuthNewUsername(currentUsername || '');
+      setAuthCurrentOrMaster('');
+      setAuthNewPassword('');
+      setAuthConfirmPassword('');
+      setAuthMsg('');
+      setAuthErr('');
+      setBackupMsg('');
+    }
+  }, [isOpen, currentUsername, initialTab]);
 
   // Customer master state
   const [custSearch, setCustSearch] = useState('');
@@ -214,14 +243,20 @@ export default function MasterSettingsModal({
   });
 
   function handleExportJson() {
-    const blob = new Blob([JSON.stringify(fullData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `fine-ledger-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupMsg('Backup JSON downloaded.');
+    const res = downloadBackupFile(fullData);
+    setBackupMsg(`Downloaded: ${res.filename}`);
+    if (onBackupCompleted) onBackupCompleted(res.savedAt);
+  }
+
+  async function handleSharePhoneBackup() {
+    const res = await shareBackupToPhone(fullData);
+    if (res.method === 'shared') {
+      setBackupMsg(`Backup shared/saved: ${res.filename}`);
+      if (onBackupCompleted) onBackupCompleted(res.savedAt);
+    } else if (res.method === 'downloaded') {
+      setBackupMsg(`Backup downloaded to phone: ${res.filename}`);
+      if (onBackupCompleted) onBackupCompleted(res.savedAt);
+    }
   }
 
   function handleImportJson(e) {
@@ -242,6 +277,52 @@ export default function MasterSettingsModal({
       }
     };
     reader.readAsText(file);
+  }
+
+  async function handleChangeCredentials(e) {
+    e.preventDefault();
+    setAuthMsg('');
+    setAuthErr('');
+
+    if (!authCurrentOrMaster) {
+      setAuthErr('Current Password ya Master Password enter karein.');
+      return;
+    }
+    if (!authNewUsername.trim()) {
+      setAuthErr('Username khaali nahi ho sakta.');
+      return;
+    }
+    if (authNewPassword && authNewPassword !== authConfirmPassword) {
+      setAuthErr('New Password aur Confirm Password match nahi kar rahe.');
+      return;
+    }
+
+    setAuthSaving(true);
+    try {
+      const res = await fetch('/api/auth/change', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentOrMasterPassword: authCurrentOrMaster,
+          newUsername: authNewUsername.trim(),
+          newPassword: authNewPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setAuthErr(data.error || 'Credentials update nahi ho sake.');
+        return;
+      }
+      setAuthMsg(`Saved! Naya Username "${data.username}" set ho gaya hai.`);
+      setAuthCurrentOrMaster('');
+      setAuthNewPassword('');
+      setAuthConfirmPassword('');
+      if (onCredentialsUpdated) onCredentialsUpdated(data.username);
+    } catch {
+      setAuthErr('Server se connect nahi ho pa raha.');
+    } finally {
+      setAuthSaving(false);
+    }
   }
 
   return (
@@ -290,6 +371,13 @@ export default function MasterSettingsModal({
               onClick={() => setActiveTab('backup')}
             >
               Backup / Restore
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${activeTab === 'security' ? 'btn-primary' : ''}`}
+              onClick={() => setActiveTab('security')}
+            >
+              <KeyRound size={13} /> Login &amp; Password
             </button>
           </div>
 
@@ -475,113 +563,227 @@ export default function MasterSettingsModal({
                   Koi customer nahi mila. Upar form se naya customer add karein.
                 </div>
               ) : (
-                <div className="table-wrap">
-                  <table className="ledger-table">
-                    <thead>
-                      <tr>
-                        <th style={{ minWidth: 130 }}>Name *</th>
-                        <th style={{ minWidth: 130 }}>Shop Name</th>
-                        <th style={{ minWidth: 110 }}>Mobile</th>
-                        <th style={{ minWidth: 110 }}>Address</th>
-                        <th className="num" style={{ minWidth: 78 }}>Au Wast%</th>
-                        <th className="num" style={{ minWidth: 78 }}>Ag Wast%</th>
-                        <th className="num" style={{ minWidth: 86 }}>Old Au (g)</th>
-                        <th className="num" style={{ minWidth: 86 }}>Old Ag (g)</th>
-                        <th className="num" style={{ minWidth: 88 }}>Old ₹</th>
-                        <th style={{ width: 50 }}>Del</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredCustomers.map((c) => (
-                        <tr key={c.id}>
-                          <td>
+                <>
+                  <div className="table-wrap desktop-only">
+                    <table className="ledger-table">
+                      <thead>
+                        <tr>
+                          <th style={{ minWidth: 130 }}>Name *</th>
+                          <th style={{ minWidth: 130 }}>Shop Name</th>
+                          <th style={{ minWidth: 110 }}>Mobile</th>
+                          <th style={{ minWidth: 110 }}>Address</th>
+                          <th className="num" style={{ minWidth: 78 }}>Au Wast%</th>
+                          <th className="num" style={{ minWidth: 78 }}>Ag Wast%</th>
+                          <th className="num" style={{ minWidth: 86 }}>Old Au (g)</th>
+                          <th className="num" style={{ minWidth: 86 }}>Old Ag (g)</th>
+                          <th className="num" style={{ minWidth: 88 }}>Old ₹</th>
+                          <th style={{ width: 50 }}>Del</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredCustomers.map((c) => (
+                          <tr key={c.id}>
+                            <td>
+                              <input
+                                className="input input-sm"
+                                value={c.name || ''}
+                                onChange={(e) => updateCustomerField(c.id, 'name', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                className="input input-sm"
+                                value={c.shopName || ''}
+                                onChange={(e) => updateCustomerField(c.id, 'shopName', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                className="input input-sm mono"
+                                value={c.mobile || ''}
+                                onChange={(e) => updateCustomerField(c.id, 'mobile', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                className="input input-sm"
+                                value={c.address || ''}
+                                onChange={(e) => updateCustomerField(c.id, 'address', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="0.001"
+                                className="input input-sm input-num"
+                                value={c.defaultGoldWastage ?? 0}
+                                onChange={(e) => updateCustomerField(c.id, 'defaultGoldWastage', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="0.001"
+                                className="input input-sm input-num"
+                                value={c.defaultSilverWastage ?? 0}
+                                onChange={(e) => updateCustomerField(c.id, 'defaultSilverWastage', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="0.001"
+                                className="input input-sm input-num"
+                                value={c.openingGoldFine ?? 0}
+                                onChange={(e) => updateCustomerField(c.id, 'openingGoldFine', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="0.001"
+                                className="input input-sm input-num"
+                                value={c.openingSilverFine ?? 0}
+                                onChange={(e) => updateCustomerField(c.id, 'openingSilverFine', e.target.value)}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="1"
+                                className="input input-sm input-num"
+                                value={c.openingRupeeBalance ?? c.rupeeBalance ?? 0}
+                                onChange={(e) => updateCustomerField(c.id, 'openingRupeeBalance', e.target.value)}
+                              />
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <button
+                                type="button"
+                                className="btn btn-danger-ghost"
+                                onClick={() => removeCustomer(c)}
+                                title="Remove Customer"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="mobile-cards-list mobile-only">
+                    {filteredCustomers.map((c) => (
+                      <div key={c.id} className="mobile-item-card">
+                        <div className="mobile-item-head">
+                          <strong>{c.name || 'Unnamed'}</strong>
+                          <button
+                            type="button"
+                            className="btn btn-danger-ghost"
+                            onClick={() => removeCustomer(c)}
+                            title="Remove Customer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                        <div className="mobile-field-grid-2">
+                          <div className="field">
+                            <label>Name *</label>
                             <input
                               className="input input-sm"
                               value={c.name || ''}
                               onChange={(e) => updateCustomerField(c.id, 'name', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                          <div className="field">
+                            <label>Shop Name</label>
                             <input
                               className="input input-sm"
                               value={c.shopName || ''}
                               onChange={(e) => updateCustomerField(c.id, 'shopName', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                          <div className="field">
+                            <label>Mobile</label>
                             <input
+                              type="tel"
                               className="input input-sm mono"
                               value={c.mobile || ''}
                               onChange={(e) => updateCustomerField(c.id, 'mobile', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                          <div className="field">
+                            <label>Address</label>
                             <input
                               className="input input-sm"
                               value={c.address || ''}
                               onChange={(e) => updateCustomerField(c.id, 'address', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                        </div>
+                        <div className="mobile-field-grid-2">
+                          <div className="field">
+                            <label>Gold Wastage %</label>
                             <input
                               type="number"
+                              inputMode="decimal"
                               step="0.001"
                               className="input input-sm input-num"
                               value={c.defaultGoldWastage ?? 0}
                               onChange={(e) => updateCustomerField(c.id, 'defaultGoldWastage', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                          <div className="field">
+                            <label>Silver Wastage %</label>
                             <input
                               type="number"
+                              inputMode="decimal"
                               step="0.001"
                               className="input input-sm input-num"
                               value={c.defaultSilverWastage ?? 0}
                               onChange={(e) => updateCustomerField(c.id, 'defaultSilverWastage', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                        </div>
+                        <div className="mobile-field-grid-3">
+                          <div className="field">
+                            <label>Old Au (g)</label>
                             <input
                               type="number"
+                              inputMode="decimal"
                               step="0.001"
                               className="input input-sm input-num"
                               value={c.openingGoldFine ?? 0}
                               onChange={(e) => updateCustomerField(c.id, 'openingGoldFine', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                          <div className="field">
+                            <label>Old Ag (g)</label>
                             <input
                               type="number"
+                              inputMode="decimal"
                               step="0.001"
                               className="input input-sm input-num"
                               value={c.openingSilverFine ?? 0}
                               onChange={(e) => updateCustomerField(c.id, 'openingSilverFine', e.target.value)}
                             />
-                          </td>
-                          <td>
+                          </div>
+                          <div className="field">
+                            <label>Old ₹</label>
                             <input
                               type="number"
+                              inputMode="numeric"
                               step="1"
                               className="input input-sm input-num"
                               value={c.openingRupeeBalance ?? c.rupeeBalance ?? 0}
                               onChange={(e) => updateCustomerField(c.id, 'openingRupeeBalance', e.target.value)}
                             />
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              className="btn btn-danger-ghost"
-                              onClick={() => removeCustomer(c)}
-                              title="Remove Customer"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -864,20 +1066,126 @@ export default function MasterSettingsModal({
           )}
 
           {activeTab === 'backup' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: 0 }}>
-                Aapka poora ledger PC par <code>data/ledger.json</code> mein automatic save hota rehta hai. Extra safety ke liye JSON backup download ya restore kar sakte hain.
-              </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="sub-panel" style={{ marginTop: 0 }}>
+                <div className="sub-panel-title">
+                  <span>
+                    <Cloud size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                    Storage Status
+                  </span>
+                  <span className="metal-pill gold">
+                    {storageMode === 'cloud'
+                      ? 'Web Cloud Sync (Redis)'
+                      : storageMode === 'browser'
+                      ? 'Phone Storage (IndexedDB)'
+                      : 'Local PC File (data/ledger.json)'}
+                  </span>
+                </div>
+                <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
+                  {storageMode === 'cloud'
+                    ? 'Aapka poora ledger Web Cloud Database (Vercel + Redis) par automatic sync ho raha hai — kisi bhi phone ya PC se login karke data access kar sakte hain.'
+                    : storageMode === 'browser'
+                    ? 'Data aapke phone ke browser storage (IndexedDB) mein save ho raha hai. Niche buttons se phone Files / WhatsApp / Google Drive mein backup zaroor save karein.'
+                    : 'Data local PC par data/ledger.json mein save ho raha hai. Phone ya Drive par backup rakhne ke liye niche buttons use karein.'}
+                </p>
+                {lastBackupAt && (
+                  <div style={{ fontSize: '0.78rem', color: 'var(--success)', marginTop: 6, fontWeight: 600 }}>
+                    Last Phone Backup: {new Date(lastBackupAt).toLocaleString()}
+                  </div>
+                )}
+              </div>
+
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                <button type="button" className="btn btn-gold" onClick={handleSharePhoneBackup}>
+                  <Share2 size={15} /> Save / Share to Phone (Drive / WhatsApp)
+                </button>
                 <button type="button" className="btn btn-primary" onClick={handleExportJson}>
-                  <Download size={15} /> Download Full Backup (JSON)
+                  <Download size={15} /> Download Backup (.json)
                 </button>
                 <label className="btn" style={{ cursor: 'pointer' }}>
-                  <Upload size={15} /> Restore Backup (JSON)
+                  <Upload size={15} /> Restore Backup (.json)
                   <input type="file" accept="application/json" onChange={handleImportJson} style={{ display: 'none' }} />
                 </label>
               </div>
               {backupMsg && <div className="alert-credit">{backupMsg}</div>}
+
+              {storageMode !== 'cloud' && (
+                <div className="sub-panel" style={{ marginTop: 2 }}>
+                  <div className="sub-panel-title">Vercel par Web / Multi-Phone Cloud Sync kaise chalu karein?</div>
+                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                    <li>Vercel Dashboard mein apna project kholein → <strong>Storage</strong> tab → <strong>Create / Connect Upstash Redis</strong> (Free tier).</li>
+                    <li>Redis connect karte hi Vercel automatic <code>UPSTASH_REDIS_REST_URL</code> aur <code>UPSTASH_REDIS_REST_TOKEN</code> add kar dega.</li>
+                    <li>Ek baar <strong>Redeploy</strong> karein — bas, aapka data live cloud par sync hone lagega!</li>
+                  </ol>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'security' && (
+            <div style={{ maxWidth: 520 }}>
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginTop: 0 }}>
+                Website kholne ka <strong>Username</strong> aur <strong>Password</strong> yahan se badlein. Change confirm karne ke liye apna <strong>Current Password</strong> ya <strong>Master Password</strong> enter karein.
+              </p>
+
+              {authErr && (
+                <div
+                  className="alert-warn"
+                  style={{ marginBottom: 12, color: '#b91c1c', background: '#fef2f2', borderColor: '#fecaca' }}
+                >
+                  {authErr}
+                </div>
+              )}
+              {authMsg && <div className="alert-credit" style={{ marginBottom: 12 }}>{authMsg}</div>}
+
+              <form onSubmit={handleChangeCredentials} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="field">
+                  <label>Current Password OR Master Password *</label>
+                  <input
+                    type="password"
+                    className="input"
+                    value={authCurrentOrMaster}
+                    onChange={(e) => setAuthCurrentOrMaster(e.target.value)}
+                    placeholder="Verify current or master password"
+                  />
+                </div>
+                <div className="field">
+                  <label>New Username *</label>
+                  <input
+                    className="input"
+                    value={authNewUsername}
+                    onChange={(e) => setAuthNewUsername(e.target.value)}
+                    placeholder="Enter username"
+                  />
+                </div>
+                <div className="form-grid">
+                  <div className="field">
+                    <label>New Password (Optional if keeping same)</label>
+                    <input
+                      type="password"
+                      className="input"
+                      value={authNewPassword}
+                      onChange={(e) => setAuthNewPassword(e.target.value)}
+                      placeholder="Leave blank to keep existing"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Confirm New Password</label>
+                    <input
+                      type="password"
+                      className="input"
+                      value={authConfirmPassword}
+                      onChange={(e) => setAuthConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <button type="submit" className="btn btn-primary" disabled={authSaving}>
+                    <KeyRound size={15} /> {authSaving ? 'Updating...' : 'Update Username & Password'}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </div>

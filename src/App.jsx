@@ -10,6 +10,8 @@ import {
   Coins,
   CheckCircle2,
   AlertCircle,
+  LogOut,
+  HardDriveDownload,
 } from 'lucide-react';
 import { DEFAULT_LEDGER_DATA, getTodayIsoDate, getCurrentTimeString } from './utils/defaults.js';
 import {
@@ -18,6 +20,12 @@ import {
   getCustomerOpeningRupee,
   toNum,
 } from './utils/ledgerMath.js';
+import {
+  readPhoneLedger,
+  writePhoneLedger,
+  getLastBackupTimestamp,
+} from './utils/phoneStorage.js';
+import LoginScreen from './components/LoginScreen.jsx';
 import CustomerModal from './components/CustomerModal.jsx';
 import MasterSettingsModal from './components/MasterSettingsModal.jsx';
 import CustomerOldBalancePanel from './components/CustomerOldBalancePanel.jsx';
@@ -44,6 +52,9 @@ function createEmptySilverPayment() {
 }
 
 export default function App() {
+  const [authState, setAuthState] = useState({ checked: false, authenticated: false, username: '' });
+  const [storageMode, setStorageMode] = useState('local'); // 'local' | 'cloud' | 'browser'
+  const [lastBackupAt, setLastBackupAt] = useState(() => getLastBackupTimestamp());
   const [ledgerData, setLedgerData] = useState(DEFAULT_LEDGER_DATA);
   const [isLoaded, setIsLoaded] = useState(false);
   const [saveStatus, setSaveStatus] = useState('saved'); // 'saved' | 'saving' | 'offline'
@@ -53,6 +64,7 @@ export default function App() {
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('customers');
   const [printBillData, setPrintBillData] = useState(null);
   const [printModalOpen, setPrintModalOpen] = useState(false);
 
@@ -80,33 +92,91 @@ export default function App() {
     setTimeout(() => setToast(null), 3200);
   }
 
-  // Load initial data from local Node server (fallback to localStorage)
+  // Check server authentication status on mount
   useEffect(() => {
+    let cancelled = false;
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/auth/status', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) {
+            setAuthState({
+              checked: true,
+              authenticated: Boolean(data.authenticated),
+              username: data.username || '',
+            });
+            if (data.mode) setStorageMode(data.mode);
+            return;
+          }
+        }
+      } catch {
+        // Server unreachable
+      }
+      if (!cancelled) {
+        setAuthState({ checked: true, authenticated: false, username: '' });
+      }
+    }
+    checkAuth();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load ledger data only once authenticated
+  useEffect(() => {
+    if (!authState.authenticated) {
+      setIsLoaded(false);
+      skipNextPersist.current = true;
+      return;
+    }
+
     let cancelled = false;
     async function load() {
       try {
         const res = await fetch('/api/ledger', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
+        if (res.status === 401) {
           if (!cancelled) {
-            setLedgerData({ ...DEFAULT_LEDGER_DATA, ...data });
-            setGoldRatePer10g(data?.lastRates?.goldRatePer10g ?? '');
-            setSilverRatePerKg(data?.lastRates?.silverRatePerKg ?? '');
+            setAuthState({ checked: true, authenticated: false, username: '' });
+          }
+          return;
+        }
+        if (res.ok) {
+          const payload = await res.json();
+          const mode = payload?.mode || 'local';
+          const serverData = payload?.data !== undefined ? payload.data : payload;
+
+          if (!cancelled) {
+            setStorageMode(mode);
+            if (mode === 'browser') {
+              const phoneData = await readPhoneLedger();
+              const merged = phoneData ? { ...DEFAULT_LEDGER_DATA, ...phoneData } : DEFAULT_LEDGER_DATA;
+              setLedgerData(merged);
+              setGoldRatePer10g(merged?.lastRates?.goldRatePer10g ?? '');
+              setSilverRatePerKg(merged?.lastRates?.silverRatePerKg ?? '');
+              setIsLoaded(true);
+              return;
+            }
+            const merged = { ...DEFAULT_LEDGER_DATA, ...(serverData || {}) };
+            setLedgerData(merged);
+            setGoldRatePer10g(merged?.lastRates?.goldRatePer10g ?? '');
+            setSilverRatePerKg(merged?.lastRates?.silverRatePerKg ?? '');
+            await writePhoneLedger(merged);
             setIsLoaded(true);
             return;
           }
         }
       } catch {
-        // Fallback below
+        // Fallback below only if authenticated
       }
 
       try {
-        const cached = localStorage.getItem(LOCAL_CACHE_KEY);
-        if (cached && !cancelled) {
-          const data = JSON.parse(cached);
-          setLedgerData({ ...DEFAULT_LEDGER_DATA, ...data });
-          setGoldRatePer10g(data?.lastRates?.goldRatePer10g ?? '');
-          setSilverRatePerKg(data?.lastRates?.silverRatePerKg ?? '');
+        const phoneData = await readPhoneLedger();
+        if (phoneData && !cancelled) {
+          const merged = { ...DEFAULT_LEDGER_DATA, ...phoneData };
+          setLedgerData(merged);
+          setGoldRatePer10g(merged?.lastRates?.goldRatePer10g ?? '');
+          setSilverRatePerKg(merged?.lastRates?.silverRatePerKg ?? '');
           setSaveStatus('offline');
         }
       } catch {
@@ -118,31 +188,36 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authState.authenticated]);
 
-  // Persist changes to Node file store + localStorage cache
+  // Persist changes to Cloud/PC store + Phone IndexedDB
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!authState.authenticated || !isLoaded) return;
     if (skipNextPersist.current) {
       skipNextPersist.current = false;
       return;
     }
 
-    try {
-      localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(ledgerData));
-    } catch {
-      // Ignore quota errors
-    }
-
     let cancelled = false;
     setSaveStatus('saving');
     const timer = setTimeout(async () => {
+      await writePhoneLedger(ledgerData);
+
+      if (storageMode === 'browser') {
+        if (!cancelled) setSaveStatus('saved');
+        return;
+      }
+
       try {
         const res = await fetch('/api/ledger', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(ledgerData),
         });
+        if (res.status === 401 && !cancelled) {
+          setAuthState({ checked: true, authenticated: false, username: '' });
+          return;
+        }
         if (!cancelled) {
           setSaveStatus(res.ok ? 'saved' : 'offline');
         }
@@ -155,7 +230,7 @@ export default function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ledgerData, isLoaded]);
+  }, [ledgerData, isLoaded, authState.authenticated, storageMode]);
 
   // Compute running balances for all customers
   const { customerBalances, txLedgers } = useMemo(
@@ -461,6 +536,52 @@ export default function App() {
     window.print();
   }
 
+  async function handleLogout() {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Ignore network error on logout
+    }
+    setLedgerData(DEFAULT_LEDGER_DATA);
+    setSelectedCustomerId('');
+    setSettingsOpen(false);
+    setPrintModalOpen(false);
+    setCustomerModalOpen(false);
+    setAuthState({ checked: true, authenticated: false, username: '' });
+  }
+
+  if (!authState.checked) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#1c1917',
+          color: '#f6d57a',
+          fontWeight: 700,
+        }}
+      >
+        Loading Ledger...
+      </div>
+    );
+  }
+
+  if (!authState.authenticated) {
+    return (
+      <LoginScreen
+        onLoginSuccess={(data) => {
+          setAuthState({
+            checked: true,
+            authenticated: true,
+            username: data.username || '',
+          });
+        }}
+      />
+    );
+  }
+
   return (
     <>
       <div className="app-shell no-print">
@@ -481,30 +602,45 @@ export default function App() {
                 {saveStatus === 'saving'
                   ? 'Saving...'
                   : saveStatus === 'offline'
-                  ? 'Local Cache Mode'
+                  ? 'Phone Cache'
+                  : storageMode === 'cloud'
+                  ? 'Cloud Sync ✓'
+                  : storageMode === 'browser'
+                  ? 'Phone Saved ✓'
                   : 'PC Saved ✓'}
               </span>
 
               <button
                 type="button"
-                className={`nav-tab ${activeView === 'entry' ? 'active' : ''}`}
+                className={`nav-tab desktop-nav-tab ${activeView === 'entry' ? 'active' : ''}`}
                 onClick={() => setActiveView('entry')}
               >
                 <FileText size={15} /> New Bill / Ledger
               </button>
               <button
                 type="button"
-                className={`nav-tab ${activeView === 'history' ? 'active' : ''}`}
+                className={`nav-tab desktop-nav-tab ${activeView === 'history' ? 'active' : ''}`}
                 onClick={() => setActiveView('history')}
               >
                 <History size={15} /> Customer History ({ledgerData.transactions.length})
               </button>
               <button
                 type="button"
-                className="nav-tab"
-                onClick={() => setSettingsOpen(true)}
+                className="nav-tab desktop-nav-tab"
+                onClick={() => {
+                  setSettingsTab('customers');
+                  setSettingsOpen(true);
+                }}
               >
                 <Settings size={15} /> Settings / Master Setup
+              </button>
+              <button
+                type="button"
+                className="nav-tab"
+                onClick={handleLogout}
+                title={`Logged in as ${authState.username}`}
+              >
+                <LogOut size={15} /> <span className="desktop-only">Logout ({authState.username})</span>
               </button>
             </div>
           </div>
@@ -614,6 +750,7 @@ export default function App() {
                       <span className="prefix">₹</span>
                       <input
                         type="number"
+                        inputMode="numeric"
                         step="1"
                         className="input input-lg input-num"
                         placeholder="e.g. 130000"
@@ -632,6 +769,7 @@ export default function App() {
                       <span className="prefix">₹</span>
                       <input
                         type="number"
+                        inputMode="numeric"
                         step="1"
                         className="input input-lg input-num"
                         placeholder="e.g. 200000"
@@ -832,6 +970,10 @@ export default function App() {
         <MasterSettingsModal
           isOpen={settingsOpen}
           onClose={() => setSettingsOpen(false)}
+          initialTab={settingsTab}
+          storageMode={storageMode}
+          lastBackupAt={lastBackupAt}
+          onBackupCompleted={(ts) => setLastBackupAt(ts)}
           customers={ledgerData.customers}
           setCustomers={(nextCustomers) => {
             updateLedgerField({ customers: nextCustomers });
@@ -852,6 +994,11 @@ export default function App() {
             setSelectedCustomerId('');
             resetBillForm(false);
           }}
+          currentUsername={authState.username}
+          onCredentialsUpdated={(newUser) => {
+            setAuthState((prev) => ({ ...prev, username: newUser }));
+            showToast(`Login updated (${newUser}).`);
+          }}
         />
 
         <PrintLedgerModal
@@ -860,6 +1007,54 @@ export default function App() {
           billData={printBillData}
           onPrint={triggerPrint}
         />
+
+        {/* Mobile Bottom Navigation Bar */}
+        <nav className="mobile-bottom-nav no-print">
+          <button
+            type="button"
+            className={`mobile-nav-btn ${activeView === 'entry' && !settingsOpen ? 'active' : ''}`}
+            onClick={() => {
+              setSettingsOpen(false);
+              setActiveView('entry');
+            }}
+          >
+            <FileText size={18} />
+            <span>New Bill</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-nav-btn ${activeView === 'history' && !settingsOpen ? 'active' : ''}`}
+            onClick={() => {
+              setSettingsOpen(false);
+              setActiveView('history');
+            }}
+          >
+            <History size={18} />
+            <span>History</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-nav-btn ${settingsOpen && settingsTab !== 'backup' ? 'active' : ''}`}
+            onClick={() => {
+              setSettingsTab('customers');
+              setSettingsOpen(true);
+            }}
+          >
+            <Settings size={18} />
+            <span>Settings</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-nav-btn ${settingsOpen && settingsTab === 'backup' ? 'active' : ''}`}
+            onClick={() => {
+              setSettingsTab('backup');
+              setSettingsOpen(true);
+            }}
+          >
+            <HardDriveDownload size={18} />
+            <span>Backup</span>
+          </button>
+        </nav>
       </div>
 
       {/* Dedicated clean landscape print root (only visible during window.print()) */}

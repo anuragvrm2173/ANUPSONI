@@ -135,8 +135,9 @@ export default function HistoryView({
             Koi matching transaction record nahi mila.
           </div>
         ) : (
-          <div className="table-wrap">
-            <table className="ledger-table">
+          <>
+            <div className="table-wrap desktop-only">
+              <table className="ledger-table">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -273,6 +274,63 @@ export default function HistoryView({
               </tbody>
             </table>
           </div>
+
+          <div className="mobile-cards-list mobile-only">
+            {filteredTransactions.map((tx) => {
+              const cust = customerMap[tx.customerId];
+              const sum = txLedgers[tx.id];
+              return (
+                <div key={tx.id} className="mobile-item-card">
+                  <div className="mobile-item-head">
+                    <div>
+                      <strong>{cust?.name || 'Unknown'}</strong>
+                      <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        {formatDateDisplay(tx.date)}
+                        {tx.time ? ` • ${formatTimeDisplay(tx.time)}` : ''}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button type="button" className="btn btn-sm" onClick={() => onPrintTransaction(tx)}>
+                        <Printer size={14} />
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => onEditTransaction(tx)}>
+                        <Pencil size={14} />
+                      </button>
+                      <button type="button" className="btn btn-danger-ghost" onClick={() => onDeleteTransaction(tx)}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '0.82rem' }}>{getShortItemsLabel(tx)}</div>
+                  {sum && (
+                    <div className="mobile-field-grid-3" style={{ fontSize: '0.76rem' }}>
+                      <div className="kpi-box gold" style={{ padding: '5px 7px' }}>
+                        <div className="kpi-label">Gold Bal</div>
+                        <div className="mono" style={{ fontWeight: 700, color: 'var(--gold)' }}>
+                          {sum.gold.hasActivity ? `${formatWeight(sum.gold.remainingFine)}g` : '—'}
+                        </div>
+                      </div>
+                      <div className="kpi-box silver" style={{ padding: '5px 7px' }}>
+                        <div className="kpi-label">Silver Bal</div>
+                        <div className="mono" style={{ fontWeight: 700, color: 'var(--silver)' }}>
+                          {sum.silver.hasActivity ? `${formatWeight(sum.silver.remainingFine)}g` : '—'}
+                        </div>
+                      </div>
+                      <div className="kpi-box rupee" style={{ padding: '5px 7px' }}>
+                        <div className="kpi-label">Rupee</div>
+                        <div className="mono" style={{ fontWeight: 700, color: 'var(--rupee)' }}>
+                          {sum.labour.hasActivity || sum.labour.remainingRupee !== 0
+                            ? formatCurrency(sum.labour.remainingRupee)
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
 
@@ -284,8 +342,9 @@ export default function HistoryView({
         {customers.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Abhi koi customer add nahi hai.</div>
         ) : (
-          <div className="table-wrap">
-            <table className="ledger-table">
+          <>
+            <div className="table-wrap desktop-only">
+              <table className="ledger-table">
               <thead>
                 <tr>
                   <th>Customer</th>
@@ -331,6 +390,48 @@ export default function HistoryView({
               </tbody>
             </table>
           </div>
+
+          <div className="mobile-cards-list mobile-only">
+            {customers.map((c) => {
+              const bal = customerBalances[c.id];
+              return (
+                <div key={c.id} className="mobile-item-card">
+                  <div className="mobile-item-head">
+                    <div>
+                      <strong>{c.name}</strong>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        {c.shopName || '—'} {c.mobile ? `• ${c.mobile}` : ''}
+                      </div>
+                    </div>
+                    <button type="button" className="btn btn-sm" onClick={() => onEditCustomer(c)}>
+                      <Pencil size={13} /> Edit
+                    </button>
+                  </div>
+                  <div className="mobile-field-grid-3" style={{ fontSize: '0.76rem' }}>
+                    <div className="kpi-box gold" style={{ padding: '5px 7px' }}>
+                      <div className="kpi-label">Gold Due</div>
+                      <div className="mono" style={{ fontWeight: 700, color: 'var(--gold)' }}>
+                        {formatWeight(bal?.goldFineDue ?? c.openingGoldFine ?? 0)}g
+                      </div>
+                    </div>
+                    <div className="kpi-box silver" style={{ padding: '5px 7px' }}>
+                      <div className="kpi-label">Silver Due</div>
+                      <div className="mono" style={{ fontWeight: 700, color: 'var(--silver)' }}>
+                        {formatWeight(bal?.silverFineDue ?? c.openingSilverFine ?? 0)}g
+                      </div>
+                    </div>
+                    <div className="kpi-box rupee" style={{ padding: '5px 7px' }}>
+                      <div className="kpi-label">Rupee</div>
+                      <div className="mono" style={{ fontWeight: 700, color: 'var(--rupee)' }}>
+                        {formatCurrency(bal?.rupeeBalance ?? c.rupeeBalance ?? 0)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          </>
         )}
       </div>
 

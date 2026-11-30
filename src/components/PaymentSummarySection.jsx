@@ -150,6 +150,7 @@ export default function PaymentSummarySection({
                 />
                 <input
                   type="number"
+                  inputMode="decimal"
                   step="0.001"
                   className="input input-sm input-num"
                   placeholder="Fine Gold (g)"
@@ -184,6 +185,7 @@ export default function PaymentSummarySection({
                 </label>
                 <input
                   type="number"
+                  inputMode="numeric"
                   step="1"
                   className="input input-sm input-num"
                   placeholder="₹ 0"
@@ -275,16 +277,7 @@ export default function PaymentSummarySection({
             {(silverPayment.forms || []).map((form, idx) => {
               const computedFine = summary.silver.payment.forms[idx]?.fineSilver ?? 0;
               return (
-                <div
-                  key={form.id}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 0.9fr 0.75fr 0.95fr auto',
-                    gap: 6,
-                    alignItems: 'center',
-                    marginBottom: 6,
-                  }}
-                >
+                <div key={form.id} className="silver-form-row">
                   <input
                     className="input input-sm"
                     placeholder="Form No. (SF-125)"
@@ -293,6 +286,7 @@ export default function PaymentSummarySection({
                   />
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.0001"
                     className="input input-sm input-num"
                     placeholder="Wt (g)"
@@ -301,13 +295,14 @@ export default function PaymentSummarySection({
                   />
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.01"
                     className="input input-sm input-num"
                     placeholder="Touch %"
                     value={form.touch}
                     onChange={(e) => updateSilverForm(form.id, 'touch', e.target.value)}
                   />
-                  <div className="mono" style={{ textAlign: 'right', fontSize: '0.8rem', fontWeight: 700 }}>
+                  <div className="mono" style={{ textAlign: 'right', fontSize: '0.82rem', fontWeight: 700 }}>
                     {formatWeight(computedFine, 4)} g
                   </div>
                   <button
@@ -339,6 +334,7 @@ export default function PaymentSummarySection({
                 </label>
                 <input
                   type="number"
+                  inputMode="numeric"
                   step="1"
                   className="input input-sm input-num"
                   placeholder="₹ 0"
@@ -440,6 +436,7 @@ export default function PaymentSummarySection({
             </label>
             <input
               type="number"
+              inputMode="numeric"
               step="1"
               className="input input-lg input-num"
               placeholder="₹ 0"
